@@ -230,17 +230,17 @@ Requires auth. Aggregates over all of the caller's sessions. Reaction statistics
 
 ## 5. Endpoint summary
 
-| Method | Path | Auth | Origin check |
-|---|---|---|---|
-| GET | `/api/health` | — | — |
-| POST | `/api/auth/register` | — | ✓ |
-| POST | `/api/auth/login` | — | ✓ |
-| POST | `/api/auth/logout` | — | ✓ |
-| GET | `/api/auth/me` | ✓ | — |
-| POST | `/api/sessions` | ✓ | ✓ |
-| GET | `/api/sessions` | ✓ | — |
-| GET | `/api/sessions/{id}` | ✓ | — |
-| GET | `/api/stats/me` | ✓ | — |
+| Method | Path | Auth | Origin check | Implemented |
+|---|---|---|---|---|
+| GET | `/api/health` | — | — | ✅ M1 |
+| POST | `/api/auth/register` | — | ✓ | ✅ M2 |
+| POST | `/api/auth/login` | — | ✓ | ✅ M2 |
+| POST | `/api/auth/logout` | — | ✓ | ✅ M2 |
+| GET | `/api/auth/me` | ✓ | — | ✅ M2 |
+| POST | `/api/sessions` | ✓ | ✓ | M4 |
+| GET | `/api/sessions` | ✓ | — | M4, or M5 (open question in the M4 handoff) |
+| GET | `/api/sessions/{id}` | ✓ | — | M4, or M5 (open question in the M4 handoff) |
+| GET | `/api/stats/me` | ✓ | — | M5 |
 
 ## 6. Unity ↔ React bridge contract
 
@@ -297,6 +297,8 @@ There are no other events. The M1 spike's diagnostic events (`probeSample`, `att
 2. Generate `id = crypto.randomUUID()` and keep `{ id, ...payload }` as the *pending submission*.
 3. `POST /api/sessions`. On a network error or `5xx`, retry with the **same** id. `200` and `201` both mean the session is saved.
 4. Show the saved result and offer "Play again". That button sends `StartNewSession` and clears the pending submission.
+
+**Implementation status:** M3 implements step 1 (`frontend/src/game/sessionResult.ts`) and the "Play again" part of step 4 (`game/playSession.ts`), without saving. Steps 2–3 and the saved-result display are M4; their open details are listed in the [M4 handoff](development-plan.md#m4-sessions-end-to-end-next).
 
 ### 6.4 Versioning
 
