@@ -3,6 +3,7 @@ from logging.config import fileConfig
 from alembic import context
 from sqlalchemy import Connection, create_engine, pool
 
+import app.models  # noqa: F401  (registers the models on Base.metadata for autogenerate)
 from app.config import get_settings
 from app.db import Base
 
@@ -13,7 +14,6 @@ config = context.config
 if config.config_file_name is not None and "connection" not in config.attributes:
     fileConfig(config.config_file_name)
 
-# Import models here as they are added (M2+), so autogenerate can see them.
 target_metadata = Base.metadata
 
 

@@ -9,8 +9,8 @@
 | Milestone | Days | Status |
 |---|---|---|
 | M0 Foundations (docs, repo hygiene, local Postgres) | 0 | ✅ Done (2026-12-01) |
-| M1 Walking skeleton and integration spike | 1–2 | 🚧 Part A done (CI green). Part B: spike, persistent instance (D19) and package cleanup (D20) done, in review |
-| M2 Authentication | 3 | — |
+| M1 Walking skeleton and integration spike | 1–2 | ✅ Done (Part A `c312bcb`, Part B `32c95d6`, CI green) |
+| M2 Authentication | 3 | 🚧 Done, in review (branch `m2/authentication`) |
 | M3 Unity game | 4–5 | — |
 | M4 Sessions end to end | 6–7 | — |
 | M5 Statistics and history | 8 | — |

@@ -1,12 +1,22 @@
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
+from fastapi.encoders import jsonable_encoder
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
 
 from app.config import Settings, get_settings
 from app.db import create_db_engine
-from app.routers import health
-from app.security import OriginCheckMiddleware
+from app.routers import auth, health
+from app.security import OriginCheckMiddleware, prepare_password_hashing
+
+
+async def validation_error_handler(_: Request, error: RequestValidationError) -> JSONResponse:
+    """FastAPI's 422 format, minus the echoed `input`/`ctx`: a rejected password must never be
+    reflected back in a response (or in anything that logs responses)."""
+    errors = [{"loc": e["loc"], "msg": e["msg"], "type": e["type"]} for e in error.errors()]
+    return JSONResponse(status_code=422, content={"detail": jsonable_encoder(errors)})
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -16,6 +26,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+        prepare_password_hashing()
         yield
         engine.dispose()
 
@@ -32,5 +43,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.engine = engine
 
     app.add_middleware(OriginCheckMiddleware, allowed_origins=settings.allowed_origins)
+    app.add_exception_handler(RequestValidationError, validation_error_handler)
     app.include_router(health.router, prefix="/api")
+    app.include_router(auth.router, prefix="/api")
     return app
