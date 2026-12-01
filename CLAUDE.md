@@ -6,7 +6,7 @@ Read before working on a feature:
 
 - [docs/architecture.md](docs/architecture.md): decisions (decision log D1–D21), component boundaries, Unity lifecycle, game rules and timing, security model, data model.
 - [docs/api-contract.md](docs/api-contract.md): REST endpoints and the Unity ↔ React bridge contract (SessionResult v1).
-- [docs/development-plan.md](docs/development-plan.md): milestones, scope, current status, and the **M4 handoff**.
+- [docs/development-plan.md](docs/development-plan.md): milestones, scope, current status, and the **agreed M4 design**.
 
 ## Project status
 
@@ -16,7 +16,7 @@ Read before working on a feature:
 | M1 Walking skeleton + Unity integration spike | ✅ Merged (PR #1) |
 | M2 Backend authentication | ✅ Merged (PR #2) |
 | M3 Reaction game (Unity + minimal React result view) | ✅ Merged (PR #3) |
-| **M4 Sessions end to end** | **Next. Not started; needs explicit approval and an agreed design first** ([handoff](docs/development-plan.md#m4-sessions-end-to-end-next)) |
+| **M4 Sessions end to end** | **In progress: design agreed, documentation on `m4/end-to-end-sessions`; implementation needs explicit approval** ([plan](docs/development-plan.md#m4-sessions-end-to-end-days-67)) |
 | M5 Statistics and history, M6 Hardening, M7 Deployment | Planned (M7 blocked on the cost decision) |
 
 ## Essentials (details in the linked docs)
@@ -30,6 +30,11 @@ Read before working on a feature:
   - Argon2id (`pwdlib`); HS256-only JWT (`sub`, `iat`, `exp` = 24 h) in an HttpOnly, SameSite=Strict cookie on `Path=/api`.
   - Origin check on every state-changing request; identical 401 for unknown user and wrong password.
   - Stateless: no revocation, no refresh tokens, no rate limiting (accepted MVP limits) ([architecture §6](docs/architecture.md#6-authentication-and-security)).
+- **M4 play flow and auth state (agreed design, D22 and D23):**
+  - **PostgreSQL is the only permanent store of saved sessions.** `sessionStorage` holds only one unconfirmed pending submission per tab (UUID, payload, owner user id, and a minimal state: `pending`, `failed`, or `rejected` with its status; never credentials) and is cleared once `201`/`200` confirms the save. After a reload only `pending` is sent again. The in-memory play state holds the current summary.
+  - Logged-in results are saved automatically; guests can play and save after logging in. Same UUID on every retry; a pending submission is bound to its owner before its first request and never sent under another account, and it is never silently replaced: a new game starts only after it is saved or discarded.
+  - Logout and discard never delete saved sessions; logout only clears the auth cookie and the saved summary on screen. Nothing is submitted while auth is `unknown` or `unavailable`, and `unavailable` is never treated as `anonymous`.
+  - React auth state is a module-level store (`unknown`, `anonymous`, `authenticated`, `unavailable`) fed by `/api/auth/me` ([plan](docs/development-plan.md#m4-sessions-end-to-end-days-67), [contract §6.3](docs/api-contract.md#63-react-responsibilities-on-sessioncompleted)).
 
 ## Technology stack (exact versions in the lockfiles)
 

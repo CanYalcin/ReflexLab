@@ -17,7 +17,7 @@ Changes to either must update this document in the same change.
 | Format | JSON, `Content-Type: application/json`. Field names are **camelCase** |
 | Timestamps | ISO 8601 UTC, e.g. `"2026-12-01T12:34:56.789Z"` |
 | IDs | UUID strings |
-| Milliseconds | Integers. Averages and medians are numbers rounded to 1 decimal |
+| Milliseconds | Integers. Averages and medians are numbers rounded half up to 1 decimal |
 | Auth | HttpOnly cookie `reflexlab_token`, set by register and login (section 2) |
 | Origin check | Every `POST`, `PUT`, `PATCH` and `DELETE` must carry an `Origin` header matching the configured frontend origin, or the response is `403` |
 | Pagination | `limit` (1–100, default 20) and `offset` (≥ 0, default 0) query parameters |
@@ -149,7 +149,7 @@ Requires auth.
 
 ### `POST /api/sessions`
 
-Requires auth, origin-checked. Saves a completed session. This call is **idempotent per session id**.
+Requires auth, origin-checked. Saves a completed session permanently, owned by the authenticated user (taken from the auth cookie; the body has no user field). This call is **idempotent per session id**.
 
 ```json
 {
@@ -174,6 +174,7 @@ Requires auth, origin-checked. Saves a completed session. This call is **idempot
 - For `valid`: `reactionMs` is an integer in **[100, 1999]**.
 - For `false_start` and `timeout`: `reactionMs` must be `null`.
 - `delayMs` is an integer in **[1000, 3500]**.
+- **Strict types:** every number must be a JSON integer. Strings (`"241"`), floats (including `241.0`) and booleans are rejected. Unknown fields are rejected. All of these return `422`.
 
 | Status | Body | Notes |
 |---|---|---|
@@ -182,9 +183,11 @@ Requires auth, origin-checked. Saves a completed session. This call is **idempot
 | 409 | `{ "detail": "Session id conflict" }` | The id belongs to another user |
 | 401 / 403 / 422 | | |
 
+Concurrent requests with the same id follow the same rules: exactly one creates the session (`201`); the others get `200` for the same user or `409` for another user.
+
 ### `GET /api/sessions?limit=20&offset=0`
 
-Requires auth. Returns the caller's sessions, newest first.
+Planned for M5. Requires auth. Returns the caller's sessions, newest first.
 
 ```json
 {
@@ -197,7 +200,7 @@ Requires auth. Returns the caller's sessions, newest first.
 
 ### `GET /api/sessions/{id}`
 
-Requires auth.
+Planned for M5. Requires auth.
 
 | Status | Body |
 |---|---|
@@ -207,7 +210,7 @@ Requires auth.
 
 ### `GET /api/stats/me`
 
-Requires auth. Aggregates over all of the caller's sessions. Reaction statistics use `valid` attempts only.
+Planned for M5. Requires auth. Aggregates over all of the caller's sessions. Reaction statistics use `valid` attempts only.
 
 ```json
 {
@@ -238,8 +241,8 @@ Requires auth. Aggregates over all of the caller's sessions. Reaction statistics
 | POST | `/api/auth/logout` | — | ✓ | ✅ M2 |
 | GET | `/api/auth/me` | ✓ | — | ✅ M2 |
 | POST | `/api/sessions` | ✓ | ✓ | M4 |
-| GET | `/api/sessions` | ✓ | — | M4, or M5 (open question in the M4 handoff) |
-| GET | `/api/sessions/{id}` | ✓ | — | M4, or M5 (open question in the M4 handoff) |
+| GET | `/api/sessions` | ✓ | — | M5 |
+| GET | `/api/sessions/{id}` | ✓ | — | M5 |
 | GET | `/api/stats/me` | ✓ | — | M5 |
 
 ## 6. Unity ↔ React bridge contract
@@ -293,12 +296,33 @@ There are no other events. The M1 spike's diagnostic events (`probeSample`, `att
 
 ### 6.3 React responsibilities on `sessionCompleted`
 
-1. Parse and validate the payload against the schema version 1 rules. If it is invalid, show an error and log the payload; don't submit.
-2. Generate `id = crypto.randomUUID()` and keep `{ id, ...payload }` as the *pending submission*.
-3. `POST /api/sessions`. On a network error or `5xx`, retry with the **same** id. `200` and `201` both mean the session is saved.
-4. Show the saved result and offer "Play again". That button sends `StartNewSession` and clears the pending submission.
+Design decisions: D22 (play flow, pending submission and storage) and D23 (client auth state) in [architecture §12](architecture.md#12-decision-log). PostgreSQL is the permanent store of saved sessions; `sessionStorage` holds only an unconfirmed *pending submission* ([architecture §9](architecture.md#9-frontend)).
 
-**Implementation status:** M3 implements step 1 (`frontend/src/game/sessionResult.ts`) and the "Play again" part of step 4 (`game/playSession.ts`), without saving. Steps 2–3 and the saved-result display are M4; their open details are listed in the [M4 handoff](development-plan.md#m4-sessions-end-to-end-next).
+1. **Validate.** Parse and validate the payload against the schema version 1 rules. If it is invalid, show an error and log the payload; don't submit.
+2. **Create the pending submission.** Generate `id = crypto.randomUUID()`. Keep `{ id, ...payload }` in the in-memory play state, and write the pending submission (id, payload, owner user id, state `pending`) to `sessionStorage` before any request is sent. The owner is the authenticated user, or none for a guest or while the auth state is `unknown` or `unavailable`. The id is generated once and never replaced.
+3. **Submit.**
+   - An authenticated user's pending submission is sent automatically with `POST /api/sessions`; there is no manual save.
+   - A guest's is not sent while the user is unauthenticated. After login or registration it is bound to that user (owner set) before its first request, then sent the same way.
+   - Nothing is sent while the auth state is `unknown` or `unavailable`. Once it resolves to `authenticated`, an unbound submission is bound to that user, then sent; `anonymous` keeps it pending. `unavailable` is never treated as `anonymous`; the client offers a retry of `/api/auth/me`.
+   - A pending submission with an owner is only ever sent while that owner is authenticated. Every attempt sends the stored `{ id, ...payload }`, one request at a time.
+   - The server takes ownership from the auth cookie only; the body has no user field. The stored owner id is local metadata.
+4. **Handle the response:**
+
+   | Response | Client action |
+   |---|---|
+   | `201` or `200` | Saved in PostgreSQL. `200` also covers a lost response to an earlier request with the same id. **Remove the pending submission from `sessionStorage`**; the summary stays in memory, marked saved |
+   | Network error, 10-second timeout, or `5xx` | Keep the pending submission. Retry with the same id and body after 1, 2 and 4 seconds (3 retries). Then store the state `failed` and show "could not save" with a manual Retry that runs the same schedule |
+   | `401` | No automatic retry. The user is now anonymous; the pending submission is kept and resubmitted with the same id when its owner logs in again |
+   | `409`, `422` or `403` | Terminal. Store the state `rejected` with the status code and keep the pending submission with an explanation. `409` and `422`: Discard only. `403`: Retry or Discard |
+
+5. **Show the state, then resolve it.** Show the result summary with its persistence state. A new session starts only after the result is resolved:
+   - **"Play again"** (saved) clears the in-memory summary; **"Discard and play again"** (unsaved) removes the pending submission from `sessionStorage` and memory. Either one then sends `StartNewSession` if the game is running;
+   - after a page reload, only an unconfirmed pending submission is restored (a saved result is not shown again; it is in PostgreSQL). A restored pending submission is shown **without the game**; the game is mounted, and the Unity instance created, only after the user saves or discards it, because a fresh instance starts in `Idle` and would accept input.
+   - what a restored submission does depends on its stored state: `pending` (never sent, waiting for login, or interrupted with an unknown outcome) is sent again with the same id once its owner is authenticated, which idempotency makes safe; `failed` waits for Retry; `rejected` shows its explanation and sends nothing.
+
+**Logout and discard never delete saved data.** Logout only clears the auth cookie; saved sessions and their attempts stay in PostgreSQL under their account. On logout the client clears a saved result's summary from memory, so the next person in the tab does not see it (display only, no request), and keeps a pending submission, bound to its owner if it has one; another account never submits it. Discarding removes only the local pending data and sends no request; a session the server had already committed before a timeout stays saved. `sessionStorage` holds only the pending submission and its minimal state (`pending`, `failed`, or `rejected` with the status code), never a token, other credential or server response body.
+
+**Implementation status:** M3 implements step 1 (`frontend/src/game/sessionResult.ts`) and "Play again" (`game/playSession.ts`), without saving. Steps 2–5 are M4 ([plan](development-plan.md#m4-sessions-end-to-end-days-67)).
 
 ### 6.4 Versioning
 

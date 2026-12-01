@@ -9,7 +9,7 @@ Reflex Lab is a minimal browser-based reaction time test. It is a portfolio proj
 **MVP features**
 
 - Register, log in, log out.
-- Play a reaction test session of 5 attempts.
+- Play a reaction test session of 5 attempts, also as a guest. Saving a session needs an account.
 - See aggregate statistics (best, average, median, outcome counts, recent trend).
 - Browse previous sessions and view the attempts of one session.
 
@@ -126,7 +126,7 @@ The exact message contract is in [api-contract.md §6](api-contract.md#6-unity--
 6. **Keyboard capture.** Set `WebGLInput.captureAllKeyboardInput = false`, so Unity takes keystrokes only when its canvas has focus and never breaks React inputs. The canvas gets `tabIndex` and focus on pointer down.
 7. **Lifecycle: one persistent instance per page load (D19).**
    - **Why:** Unity 6000.3's `Quit()` does not release an instance's WebAssembly memory (M1 spike: about 67 MB per instance in the Development Build, reproduced without React). Recreating the instance on every visit to `/play` would grow memory without bound.
-   - **Lazy creation:** the instance is created on the first visit to `/play`, never earlier.
+   - **Lazy creation:** the instance is created on the first visit to `/play`, never earlier. From M4, the play page does not mount the game while a pending submission restored after a page reload is unresolved, so the instance is created only once the user saves or discards it (D22).
    - **Above the route level:** `unityHost` is a module-level singleton, independent of React's lifecycle. That makes it immune to StrictMode double-mounts and route changes.
    - **Leaving `/play`:** the canvas is moved into a hidden holder that stays in the document (`visibility:hidden`, so it cannot be focused or clicked), and the host sends `PauseGame`.
    - **Returning:** the same canvas element is moved back, and the host sends `ResumeGame`. No second instance is ever created during a page lifetime.
@@ -212,6 +212,13 @@ Results are best read as relative values. Comparisons within one user's history 
 - **Failure:** a missing or mismatched `Origin` returns `403`. Non-browser clients (curl, tests) must send the header explicitly.
 - **Why both SameSite and Origin checks:** SameSite works per *site* (the registrable domain), not per origin. The app runs on a subdomain of the portfolio domain, so any other subdomain counts as "same-site", and a compromised sibling could send cookie-bearing requests. Checking the exact origin closes that gap.
 
+### Client-side auth state (M4, D23)
+
+- A module-level auth store with a `useAuth()` hook (`useSyncExternalStore`), like `unityHost` and `playSession`. No Context provider and no auth library.
+- States: `unknown`, `anonymous`, `authenticated`, `unavailable`. `GET /api/auth/me` runs once at startup: `200` → `authenticated`, `401` → `anonymous`, a network error, timeout or `5xx` → `unavailable`, with a manual Retry and no automatic retry loop.
+- Login and registration set the state from their response; logout sets `anonymous` after the `204`; a `401` from the API sets `anonymous`. Expiry is detected by that `401`, without timers or polling.
+- The HttpOnly cookie stays the only credential. JavaScript never sees the token, and no credential is written to browser storage.
+
 ### Known limitations, accepted for the MVP
 
 - **Logout cannot revoke a token.** The JWT is stateless; logout clears the cookie in the browser, but a token copied before logout stays valid until `exp` (≤ 24 h). The HttpOnly cookie makes copying it hard (no JS access).
@@ -261,6 +268,7 @@ CREATE TABLE reaction_attempts (
   - Rule-dependent ranges (100–1999 ms, 1000–3500 ms, exactly 5 attempts) live in API validation and are tied to `schema_version`. Changing a game rule then needs no migration of historical data.
 - **No stored aggregates.** Per-session best and average, and overall stats, are computed in SQL at read time (`min`, `avg`, `percentile_cont`). This is trivial at this scale and can never go stale.
 - **Integer milliseconds.** Measurements are frame-quantised, so fractional milliseconds would be false precision.
+- **Saved sessions are permanent.** PostgreSQL is the only permanent store of saved sessions. Logout only clears the auth cookie and never touches these tables. The MVP has no endpoint that deletes sessions or users; the `ON DELETE CASCADE` foreign keys take effect only if a user row is deleted, which nothing in the MVP does (account deletion is in the backlog).
 - **Timestamps** are `timestamptz` in UTC. The frontend formats them in the browser's timezone.
 
 ## 8. Backend
@@ -306,22 +314,36 @@ Built so far (M1–M3); planned items are marked.
 ```text
 frontend/src/
   main.tsx  App.tsx (routes)
-  api/       client.ts (fetch wrapper, ApiError), health.ts
-  auth/      AuthContext.tsx, RequireAuth.tsx                       (M4)
+  api/       client.ts (fetch wrapper, ApiError), health.ts; auth.ts, sessions.ts   (M4)
+  auth/      authStore.ts (auth state, useAuth)                     (M4)
+             RequireAuth.tsx                                         (M5)
   game/      unityHost.ts (page-lifetime instance), UnityGame.tsx, unityLoader.ts,
              bridge.ts (event envelope), sessionResult.ts (v1 parser, summary),
-             playSession.ts (play state above the route)
-  pages/     PlayPage.tsx; placeholders.tsx for Dashboard, Login, Register, History,
-             SessionDetail                                           (real pages: M4/M5)
+             playSession.ts (play state above the route; pending submission and retries: M4)
+  pages/     PlayPage.tsx; LoginPage.tsx, RegisterPage.tsx           (M4)
+             placeholders.tsx for Dashboard, History, SessionDetail  (real pages: M5)
   components/ HealthStatus.tsx
 frontend/public/unity/Build/   Unity WebGL output (git-ignored until approved)
 ```
 
-- **Routes:** `/login`, `/register`, `/` (dashboard), `/play`, `/history`, `/history/:id`.
+- **Routes:** `/login`, `/register`, `/` (dashboard), `/play`, `/history`, `/history/:id`. `/play` is open to guests (D22); `/history` and `/history/:id` get `RequireAuth` in M5.
+- **Play flow (M4):** the pending submission, its submission and retries are specified in [api-contract.md §6.3](api-contract.md#63-react-responsibilities-on-sessioncompleted) (D22).
 - **Dependencies:**
   - Runtime: `react`, `react-dom`, `react-router`.
   - Dev: `vite`, `@vitejs/plugin-react`, `typescript` (7, native compiler), `oxlint` (D17), `vitest`, `jsdom`, `@testing-library/react`, `@testing-library/dom`, `@testing-library/jest-dom`.
   - No chart, form, state or data-fetching libraries. The trend chart is a small hand-written SVG.
+
+**Where play data lives (M4, D22)**
+
+| Storage | Responsibility |
+|---|---|
+| PostgreSQL | Permanent storage of successfully saved sessions and their reaction attempts, each owned by a user account. The only source of truth for saved results |
+| `sessionStorage` | Temporary storage of one pending (unconfirmed) submission: its UUID, result payload, owner user id and minimal submission state (`pending`, `failed`, or `rejected` with its HTTP status code). Removed as soon as the server confirms the save |
+| React in-memory play state (`game/playSession.ts`) | The current result summary and UI state (submission status) during the application's lifetime, above the route (D19) |
+
+- A successful submission removes the pending browser record, never the PostgreSQL record. A saved result is not kept in `sessionStorage`; after a full page reload it is not shown again until the M5 history pages.
+- The stored state restores the right screen after a reload without unnecessary requests: `pending` is sent again (safe with the same UUID), `failed` waits for Retry, `rejected` shows its explanation. No server response body is stored ([api-contract.md §6.3](api-contract.md#63-react-responsibilities-on-sessioncompleted)).
+- Logout and discard never delete saved data (section 7). Logout clears a saved summary from memory only, for privacy in a shared tab. `sessionStorage` never holds a credential (D23).
 
 ## 10. Local development
 
@@ -388,6 +410,8 @@ reflexlab.<portfolio-domain>  ──A record──►  EC2 (Elastic IP)
 | D19 | One persistent Unity instance per page load: created lazily on the first `/play` visit, then hidden and paused, never recreated (approved, option A) | Recreate per visit; full page load for `/play` | Unity's `Quit()` retains about 67 MB of WebAssembly memory per instance. Measured with D19: 1 instance and a flat JS heap across repeated visits |
 | D20 | Remove `com.unity.ai.inference`, `com.unity.visualscripting`, `com.unity.timeline`, `com.unity.collab-proxy`, `com.unity.multiplayer.center` (approved after audit) | Keep them | None is used or required by a retained package. Sentis alone was about 74% of the build's packed assets and caused all of its shader warnings. The AI Assistant's optional Sentis-based asset search is disabled as a result |
 | D21 | Keep the whole `com.unity.feature.2d` bundle (user decision) | Replace it with only the packages used now | Kept for possible future 2D animation and visual features. Cost: about 157 KB of 2D Animation/Common code in the build |
+| D22 | Play flow and storage (user decision, M4): PostgreSQL is the only permanent store of saved sessions. A completed result gets a client UUID; until the server confirms the save (`201`/`200`), it is one pending submission per tab in `sessionStorage` (UUID, payload, owner user id and a minimal state: `pending`, `failed`, or `rejected` with its status; no credentials or response bodies), then that browser record is removed. After a reload only `pending` is sent again. Authenticated results are submitted automatically; guests play freely and save after logging in, bound to that user before the first request. Nothing is submitted while auth is `unknown` or `unavailable`. Same UUID and payload on every retry: 3 automatic retries (1/2/4 s, 10 s timeout), then manual Retry. A pending submission is never sent under another account; the server takes ownership from the cookie only. Logout and discard never delete saved data; logout clears a saved summary from the screen only. A new game starts only after save or discard; no game is mounted while a restored pending submission is unresolved | Login required before playing; results in memory only; saved results kept in browser storage; `localStorage`; a queue of several results; blocking input inside Unity | Lets visitors try the game first without losing a result to a login, a reload or a failed request, while the database stays the single source of truth. Idempotency (D7) makes every retry safe. Owner binding stops one user's result from being saved under another account. Gating in React keeps Unity a pure game client |
+| D23 | Client auth state in a module-level store with `useAuth()` (`useSyncExternalStore`); states `unknown`, `anonymous`, `authenticated`, `unavailable`; `/api/auth/me` once at startup with a manual Retry; a `401` sets `anonymous` (user decision, M4) | React Context provider; an auth library; a token in browser storage | Same pattern as `unityHost` and `playSession`, and readable by the play-flow store outside React. `unavailable` keeps a server outage from looking like a logout. The HttpOnly cookie stays the only credential |
 
 ## 13. Open items
 
