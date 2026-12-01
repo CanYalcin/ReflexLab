@@ -221,12 +221,12 @@ backend/
                   # Python 3.13 is pinned by the repo-root .python-version (uv resolves it upward)
   alembic/versions/
   app/
-    main.py       app factory, routers, origin-check middleware
+    main.py       app factory (uvicorn app.main:create_app --factory), router wiring
     config.py     pydantic-settings
     db.py         engine, session dependency
     models.py     SQLAlchemy models
     schemas.py    Pydantic models (camelCase aliases on the wire)
-    security.py   hashing, JWT, cookie helpers, current_user dependency
+    security.py   origin-check middleware (M1); hashing, JWT, cookie helpers, current_user (M2)
     routers/      health.py auth.py sessions.py stats.py
     stats.py      aggregation queries
   tests/
@@ -239,8 +239,9 @@ backend/
 
 **Dependencies**
 
-- Runtime: `fastapi[standard]`, `sqlalchemy`, `psycopg[binary]`, `alembic`, `pydantic-settings`, `pyjwt`, `pwdlib[argon2]`.
-- Dev: `pytest`, `ruff`.
+- Runtime: `fastapi`, `uvicorn[standard]`, `sqlalchemy`, `psycopg[binary]`, `alembic`, `pydantic-settings`. Added in M2: `pyjwt`, `pwdlib[argon2]`, `email-validator`.
+- Dev: `pytest`, `ruff`, `httpx2` (required by Starlette's `TestClient`).
+- `fastapi[standard]` is deliberately not used (D18).
 
 **Configuration** (environment variables): `DATABASE_URL`, `JWT_SECRET`, `JWT_TTL_SECONDS` (86400), `COOKIE_SECURE`, `ALLOWED_ORIGINS`.
 
@@ -260,7 +261,7 @@ frontend/public/unity/Build/   Unity WebGL output (git-ignored until approved)
 - **Routes:** `/login`, `/register`, `/` (dashboard), `/play`, `/history`, `/history/:id`.
 - **Dependencies:**
   - Runtime: `react`, `react-dom`, `react-router`.
-  - Dev: `vite`, `typescript`, `vitest`, `@testing-library/react`, `eslint`.
+  - Dev: `vite`, `@vitejs/plugin-react`, `typescript` (7, native compiler), `oxlint` (D17), `vitest`, `jsdom`, `@testing-library/react`, `@testing-library/dom`, `@testing-library/jest-dom`.
   - No chart, form, state or data-fetching libraries. The trend chart is a small hand-written SVG.
 
 ## 10. Local development
@@ -323,6 +324,8 @@ reflexlab.<portfolio-domain>  ──A record──►  EC2 (Elastic IP)
 | D14 | EC2 + Compose + Caddy + RDS | ECS/Fargate, CloudFront + S3 | Least infrastructure for a single-developer MVP |
 | D15 | Every outcome counts toward exactly 5 attempts | Repeat attempts after false starts | User decision; simpler and predictable session length |
 | D16 | GHCR is the preferred container registry | Amazon ECR, other registries | Preferred only while GitHub's free usage policy for GitHub Packages fits the zero-cost constraint; re-verified before M7. If pricing or policy changes: **stop and ask the user** before switching. Never switch automatically to ECR or any other potentially paid service. |
+| D17 | oxlint for frontend linting (approved) | ESLint + typescript-eslint + plugins | The current Vite `react-ts` template ships oxlint: one dependency instead of about 5. The React plugin is enabled explicitly in `.oxlintrc.json`; `react/rules-of-hooks`, `react/exhaustive-deps` and the `correctness` category are errors, verified with a failing probe file. `npm run lint` also fails on warnings. |
+| D18 | Explicit minimal FastAPI dependencies (approved): `fastapi`, `uvicorn[standard]`; dev `httpx2`; `email-validator` added in M2 | `fastapi[standard]` (never installed) | The extra now also installs the OpenTelemetry SDK and exporter, Jinja2, multipart parsing and CLI tooling, none of which is used |
 
 ## 13. Open items
 

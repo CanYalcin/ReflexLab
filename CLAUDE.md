@@ -23,13 +23,46 @@ docker-compose.yml  Local development services
 
 Commands are added here as each component lands. Only listed commands are known to work.
 
+### Local services (Docker)
+
 ```bash
 cp .env.example .env              # optional: compose has working defaults
-docker compose up -d db           # Postgres 17 on 127.0.0.1:5432 (dbs: reflexlab, reflexlab_test)
+docker compose up -d --build      # db + api; api migrates, then serves with reload on 127.0.0.1:8000
+docker compose up -d db           # Postgres 17 only (127.0.0.1:5432; dbs reflexlab, reflexlab_test)
 docker compose ps                 # db should report "healthy"
+docker compose logs -f api
 docker compose down               # stop; data persists in the pgdata volume
 docker compose down -v            # stop and DELETE local data (re-runs init script next start)
 ```
+
+### Backend (`cd backend`; needs `docker compose up -d db`)
+
+```bash
+uv sync                                    # Python 3.13 venv from uv.lock
+uv run pytest                              # tests against reflexlab_test (rolled back per test)
+uv run ruff check . && uv run ruff format --check .
+uv run alembic upgrade head                # migrate the dev database
+uv run alembic revision --autogenerate -m "..."   # new migration (ruff hooks format it)
+uv run uvicorn app.main:create_app --factory --reload   # host run; stop the compose api first (port 8000)
+```
+
+### Frontend (`cd frontend`)
+
+```bash
+npm ci
+npm run dev                       # http://localhost:5173, proxies /api to 127.0.0.1:8000
+npm run lint                      # oxlint, warnings fail
+npm run typecheck                 # tsc -b (TypeScript 7)
+npm test                          # vitest run
+npm run build
+```
+
+### Local gotchas (Windows)
+
+- Use `127.0.0.1`, not `localhost`, for local Postgres and API URLs. `localhost` resolves to `::1` first, and the IPv4-only port mappings then stall until timeout.
+- Open the app at `http://localhost:5173`. That is the origin the API allows; `127.0.0.1:5173` would fail the Origin check on POSTs.
+- **Claude Code's internal shell only.** If Vitest reports "failed to find the current suite", the shell inherited a lowercase drive letter (`c:\`) from the VS Code extension host, and Vitest loads itself twice. Run `cd "$(pwd -W)"` first.
+  - Real terminals are not affected. Git Bash (login, non-login or interactive) and PowerShell all normalize to `C:\`, even when started in `c:\` (verified 2026-12-01).
 
 ## Working agreement
 

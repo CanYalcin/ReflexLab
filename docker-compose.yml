@@ -1,5 +1,4 @@
 # Local development services.
-# The API service is added in Milestone 1, together with the backend skeleton.
 # The frontend (Vite) runs directly on the host for reliable file watching on Windows.
 name: reflexlab
 
@@ -22,6 +21,29 @@ services:
       interval: 5s
       timeout: 3s
       retries: 10
+    restart: unless-stopped
+
+  api:
+    build: ./backend
+    environment:
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-reflexlab}:${POSTGRES_PASSWORD:-reflexlab}@db:5432/${POSTGRES_DB:-reflexlab}
+      # Browser origin of the Vite dev server; the Vite proxy forwards it unchanged.
+      ALLOWED_ORIGINS: http://localhost:5173
+      # Windows bind mounts don't deliver file-change events into the container.
+      WATCHFILES_FORCE_POLLING: "true"
+    # Local development only: migrate, then serve with auto-reload. In production,
+    # migrations run as a separate one-off step (docs/architecture.md, section 11).
+    command: >-
+      sh -c "alembic upgrade head &&
+      uvicorn app.main:create_app --factory --host 0.0.0.0 --port 8000 --reload --reload-dir app"
+    ports:
+      - "127.0.0.1:8000:8000"
+    volumes:
+      - ./backend/app:/app/app
+      - ./backend/alembic:/app/alembic
+    depends_on:
+      db:
+        condition: service_healthy
     restart: unless-stopped
 
 volumes:

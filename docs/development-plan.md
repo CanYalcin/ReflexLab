@@ -9,7 +9,7 @@
 | Milestone | Days | Status |
 |---|---|---|
 | M0 Foundations (docs, repo hygiene, local Postgres) | 0 | ✅ Done (2026-12-01) |
-| M1 Walking skeleton and integration spike | 1–2 | ⏳ Next, awaiting review |
+| M1 Walking skeleton and integration spike | 1–2 | 🚧 Part A (backend, frontend, CI) done, in review; Part B (Unity spike) pending |
 | M2 Authentication | 3 | — |
 | M3 Unity game | 4–5 | — |
 | M4 Sessions end to end | 6–7 | — |
@@ -50,7 +50,7 @@ Every milestone ends with:
 
 - Vite React TypeScript scaffold, strict mode, `react-router` with placeholder pages.
 - Vite proxy `/api` → `localhost:8000`. The home page shows the result of the health check.
-- Vitest with one smoke test. ESLint.
+- Vitest with one smoke test. oxlint (D17).
 
 **Unity spike** (throwaway scene, not the real game)
 
@@ -66,7 +66,7 @@ Every milestone ends with:
 
 - GitHub Actions workflow with two jobs:
   - **backend:** ruff, then pytest against a Postgres service container;
-  - **frontend:** eslint, `tsc --noEmit`, vitest, then `vite build`.
+  - **frontend:** oxlint, `tsc -b`, vitest, then `vite build`.
 
 **Acceptance criteria**
 
