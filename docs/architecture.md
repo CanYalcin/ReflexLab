@@ -245,7 +245,7 @@ CREATE TABLE test_sessions (
   schema_version smallint NOT NULL,
   created_at     timestamptz NOT NULL DEFAULT now()
 );
-CREATE INDEX ix_test_sessions_user_created ON test_sessions (user_id, created_at DESC);
+CREATE INDEX ix_test_sessions_user_id_created_at ON test_sessions (user_id, created_at DESC);
 
 CREATE TABLE reaction_attempts (
   id            bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
@@ -254,9 +254,9 @@ CREATE TABLE reaction_attempts (
   outcome       text NOT NULL,
   reaction_ms   integer,
   delay_ms      integer NOT NULL,
-  CONSTRAINT uq_attempt_index UNIQUE (session_id, attempt_index),
-  CONSTRAINT ck_outcome CHECK (outcome IN ('valid', 'false_start', 'timeout')),
-  CONSTRAINT ck_reaction_ms_presence CHECK ((outcome = 'valid') = (reaction_ms IS NOT NULL))
+  CONSTRAINT uq_reaction_attempts_session_id_attempt_index UNIQUE (session_id, attempt_index),
+  CONSTRAINT ck_reaction_attempts_outcome CHECK (outcome IN ('valid', 'false_start', 'timeout')),
+  CONSTRAINT ck_reaction_attempts_reaction_ms_presence CHECK ((outcome = 'valid') = (reaction_ms IS NOT NULL))
 );
 ```
 
@@ -273,25 +273,26 @@ CREATE TABLE reaction_attempts (
 
 ## 8. Backend
 
-Built so far (M1–M2); planned items are marked.
+Built so far (M1–M2, M4); planned items are marked.
 
 ```text
 backend/
   pyproject.toml  uv.lock  Dockerfile (python:3.13-slim)  alembic.ini
                   # Python 3.13 is pinned by the repo-root .python-version (uv resolves it upward)
-  alembic/versions/   0001_baseline, 0002_users            (sessions tables: M4)
+  alembic/versions/   0001_baseline, 0002_users, 0003_sessions
   app/
     main.py       app factory (uvicorn app.main:create_app --factory), router wiring,
                   422 handler without echoed input, dummy-hash warm-up at startup
     config.py     pydantic-settings (APP_ENV, secrets rules)
     db.py         engine, session dependency, naming convention
-    models.py     SQLAlchemy models: User                   (TestSession, ReactionAttempt: M4)
-    schemas.py    Pydantic models (camelCase aliases on the wire): Credentials, UserOut
+    models.py     SQLAlchemy models: User, TestSession, ReactionAttempt
+    schemas.py    Pydantic models (camelCase aliases on the wire): Credentials, UserOut;
+                  SessionCreate (strict: StrictInt, no extra fields), SessionDetail
     security.py   origin-check middleware (M1); hashing, JWT, cookie helpers, current_user (M2)
-    routers/      health.py, auth.py                        (sessions.py: M4; stats.py: M5)
-    stats.py      aggregation queries                       (M5)
+    routers/      health.py, auth.py, sessions.py (POST only) (stats.py: M5)
+    stats.py      half-up rounding and the per-session summary (M4); aggregation queries (M5)
   tests/          conftest (Postgres + per-test rollback), auth, tokens, models, config,
-                  health, origin check: 87 test runs
+                  health, origin check, sessions, stats: 143 test runs
 ```
 
 **Implementation**
@@ -309,20 +310,21 @@ backend/
 
 ## 9. Frontend
 
-Built so far (M1–M3); planned items are marked.
+Built so far (M1–M4); planned items are marked.
 
 ```text
 frontend/src/
   main.tsx  App.tsx (routes)
-  api/       client.ts (fetch wrapper, ApiError), health.ts; auth.ts, sessions.ts   (M4)
-  auth/      authStore.ts (auth state, useAuth)                     (M4)
+  api/       client.ts (fetch wrapper with timeout, ApiError), health.ts, auth.ts, sessions.ts
+  auth/      authStore.ts (auth state, useAuth), credentials.ts (form rules), redirect.ts
              RequireAuth.tsx                                         (M5)
   game/      unityHost.ts (page-lifetime instance), UnityGame.tsx, unityLoader.ts,
              bridge.ts (event envelope), sessionResult.ts (v1 parser, summary),
-             playSession.ts (play state above the route; pending submission and retries: M4)
-  pages/     PlayPage.tsx; LoginPage.tsx, RegisterPage.tsx           (M4)
+             playSession.ts (play state above the route, submission and retries),
+             pendingSubmission.ts (the sessionStorage record)
+  pages/     PlayPage.tsx, AuthPages.tsx (login, register)
              placeholders.tsx for Dashboard, History, SessionDetail  (real pages: M5)
-  components/ HealthStatus.tsx
+  components/ HealthStatus.tsx, AuthNav.tsx (header auth area)
 frontend/public/unity/Build/   Unity WebGL output (git-ignored until approved)
 ```
 
@@ -410,7 +412,7 @@ reflexlab.<portfolio-domain>  ──A record──►  EC2 (Elastic IP)
 | D19 | One persistent Unity instance per page load: created lazily on the first `/play` visit, then hidden and paused, never recreated (approved, option A) | Recreate per visit; full page load for `/play` | Unity's `Quit()` retains about 67 MB of WebAssembly memory per instance. Measured with D19: 1 instance and a flat JS heap across repeated visits |
 | D20 | Remove `com.unity.ai.inference`, `com.unity.visualscripting`, `com.unity.timeline`, `com.unity.collab-proxy`, `com.unity.multiplayer.center` (approved after audit) | Keep them | None is used or required by a retained package. Sentis alone was about 74% of the build's packed assets and caused all of its shader warnings. The AI Assistant's optional Sentis-based asset search is disabled as a result |
 | D21 | Keep the whole `com.unity.feature.2d` bundle (user decision) | Replace it with only the packages used now | Kept for possible future 2D animation and visual features. Cost: about 157 KB of 2D Animation/Common code in the build |
-| D22 | Play flow and storage (user decision, M4): PostgreSQL is the only permanent store of saved sessions. A completed result gets a client UUID; until the server confirms the save (`201`/`200`), it is one pending submission per tab in `sessionStorage` (UUID, payload, owner user id and a minimal state: `pending`, `failed`, or `rejected` with its status; no credentials or response bodies), then that browser record is removed. After a reload only `pending` is sent again. Authenticated results are submitted automatically; guests play freely and save after logging in, bound to that user before the first request. Nothing is submitted while auth is `unknown` or `unavailable`. Same UUID and payload on every retry: 3 automatic retries (1/2/4 s, 10 s timeout), then manual Retry. A pending submission is never sent under another account; the server takes ownership from the cookie only. Logout and discard never delete saved data; logout clears a saved summary from the screen only. A new game starts only after save or discard; no game is mounted while a restored pending submission is unresolved | Login required before playing; results in memory only; saved results kept in browser storage; `localStorage`; a queue of several results; blocking input inside Unity | Lets visitors try the game first without losing a result to a login, a reload or a failed request, while the database stays the single source of truth. Idempotency (D7) makes every retry safe. Owner binding stops one user's result from being saved under another account. Gating in React keeps Unity a pure game client |
+| D22 | Play flow and storage (user decision, M4): PostgreSQL is the only permanent store of saved sessions. A completed result gets a client UUID; until the server confirms the save (`201`/`200`), it is one pending submission per tab in `sessionStorage` (UUID, payload, owner user id and a minimal state: `pending`, `failed`, or `rejected` with its status; no credentials or response bodies), then that browser record is removed. After a reload only `pending` is sent again. Authenticated results are submitted automatically; guests play freely and save after logging in, bound to that user before the first request. Nothing is submitted while auth is `unknown` or `unavailable`. Same UUID and payload on every retry: 3 automatic retries (1/2/4 s, 10 s timeout) for network errors, timeouts and `5xx` only, then manual Retry; `409`/`422` are terminal; `403` and any unexpected status are never retried automatically but offer a manual Retry. A pending submission is never sent under another account; the server takes ownership from the cookie only. Logout and discard never delete saved data; logout clears a saved summary from the screen only. A new game starts only after save or discard; no game is mounted while a restored pending submission is unresolved | Login required before playing; results in memory only; saved results kept in browser storage; `localStorage`; a queue of several results; blocking input inside Unity | Lets visitors try the game first without losing a result to a login, a reload or a failed request, while the database stays the single source of truth. Idempotency (D7) makes every retry safe. Owner binding stops one user's result from being saved under another account. Gating in React keeps Unity a pure game client |
 | D23 | Client auth state in a module-level store with `useAuth()` (`useSyncExternalStore`); states `unknown`, `anonymous`, `authenticated`, `unavailable`; `/api/auth/me` once at startup with a manual Retry; a `401` sets `anonymous` (user decision, M4) | React Context provider; an auth library; a token in browser storage | Same pattern as `unityHost` and `playSession`, and readable by the play-flow store outside React. `unavailable` keeps a server outage from looking like a logout. The HttpOnly cookie stays the only credential |
 
 ## 13. Open items

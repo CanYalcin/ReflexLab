@@ -240,7 +240,7 @@ Planned for M5. Requires auth. Aggregates over all of the caller's sessions. Rea
 | POST | `/api/auth/login` | — | ✓ | ✅ M2 |
 | POST | `/api/auth/logout` | — | ✓ | ✅ M2 |
 | GET | `/api/auth/me` | ✓ | — | ✅ M2 |
-| POST | `/api/sessions` | ✓ | ✓ | M4 |
+| POST | `/api/sessions` | ✓ | ✓ | ✅ M4 |
 | GET | `/api/sessions` | ✓ | — | M5 |
 | GET | `/api/sessions/{id}` | ✓ | — | M5 |
 | GET | `/api/stats/me` | ✓ | — | M5 |
@@ -313,16 +313,17 @@ Design decisions: D22 (play flow, pending submission and storage) and D23 (clien
    | `201` or `200` | Saved in PostgreSQL. `200` also covers a lost response to an earlier request with the same id. **Remove the pending submission from `sessionStorage`**; the summary stays in memory, marked saved |
    | Network error, 10-second timeout, or `5xx` | Keep the pending submission. Retry with the same id and body after 1, 2 and 4 seconds (3 retries). Then store the state `failed` and show "could not save" with a manual Retry that runs the same schedule |
    | `401` | No automatic retry. The user is now anonymous; the pending submission is kept and resubmitted with the same id when its owner logs in again |
-   | `409`, `422` or `403` | Terminal. Store the state `rejected` with the status code and keep the pending submission with an explanation. `409` and `422`: Discard only. `403`: Retry or Discard |
+   | `409` or `422` | Terminal. Store the state `rejected` with the status code and keep the pending submission with an explanation. Discard only |
+   | `403`, or any other status (for example `400`, `404`, `413`, or a `2xx` other than `200`/`201`) | Not retried automatically (never treated like a `5xx`). Store the state `rejected` with the status code and show an explanation, generic for unexpected statuses. Manual Retry (same id and body) or Discard |
 
 5. **Show the state, then resolve it.** Show the result summary with its persistence state. A new session starts only after the result is resolved:
    - **"Play again"** (saved) clears the in-memory summary; **"Discard and play again"** (unsaved) removes the pending submission from `sessionStorage` and memory. Either one then sends `StartNewSession` if the game is running;
    - after a page reload, only an unconfirmed pending submission is restored (a saved result is not shown again; it is in PostgreSQL). A restored pending submission is shown **without the game**; the game is mounted, and the Unity instance created, only after the user saves or discards it, because a fresh instance starts in `Idle` and would accept input.
    - what a restored submission does depends on its stored state: `pending` (never sent, waiting for login, or interrupted with an unknown outcome) is sent again with the same id once its owner is authenticated, which idempotency makes safe; `failed` waits for Retry; `rejected` shows its explanation and sends nothing.
 
-**Logout and discard never delete saved data.** Logout only clears the auth cookie; saved sessions and their attempts stay in PostgreSQL under their account. On logout the client clears a saved result's summary from memory, so the next person in the tab does not see it (display only, no request), and keeps a pending submission, bound to its owner if it has one; another account never submits it. Discarding removes only the local pending data and sends no request; a session the server had already committed before a timeout stays saved. `sessionStorage` holds only the pending submission and its minimal state (`pending`, `failed`, or `rejected` with the status code), never a token, other credential or server response body.
+**Logout and discard never delete saved data.** Logout only clears the auth cookie; saved sessions and their attempts stay in PostgreSQL under their account. On logout the client clears a saved result's summary from memory, so the next person in the tab does not see it (display only, no request), and sends `StartNewSession` so Unity returns to `Idle` (a new game still starts only when the player presses). It keeps an unresolved pending submission exactly as it was, without resetting Unity, so no new result can replace it. A pending submission stays bound to its owner if it has one; another account never submits it. Discarding removes only the local pending data and sends no request; a session the server had already committed before a timeout stays saved. `sessionStorage` holds only the pending submission and its minimal state (`pending`, `failed`, or `rejected` with the status code), never a token, other credential or server response body.
 
-**Implementation status:** M3 implements step 1 (`frontend/src/game/sessionResult.ts`) and "Play again" (`game/playSession.ts`), without saving. Steps 2–5 are M4 ([plan](development-plan.md#m4-sessions-end-to-end-days-67)).
+**Implementation status:** implemented in M4: step 1 in `frontend/src/game/sessionResult.ts`, steps 2–5 in `game/playSession.ts` and `game/pendingSubmission.ts`, the UI in `pages/PlayPage.tsx` ([plan](development-plan.md#m4-sessions-end-to-end-days-67)).
 
 ### 6.4 Versioning
 

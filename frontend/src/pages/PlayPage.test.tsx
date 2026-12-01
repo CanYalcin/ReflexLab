@@ -1,0 +1,162 @@
+import { fireEvent, render, screen } from '@testing-library/react'
+import { MemoryRouter } from 'react-router'
+import { describe, expect, it, vi } from 'vitest'
+
+import type { SubmitOutcome } from '../api/sessions'
+import type { AuthState } from '../auth/authStore'
+import type { GameEvent } from '../game/bridge'
+import { STORAGE_KEY, type KeyValueStorage } from '../game/pendingSubmission'
+import { createPlaySessionStore } from '../game/playSession'
+import { PlayPage } from './PlayPage'
+
+// The page mounts the real UnityGame; keep its loader pending so no script is injected.
+vi.mock('../game/unityLoader', () => ({ createUnity: vi.fn(() => new Promise(() => {})) }))
+
+const ID = '7f1c2b9e-4a7d-4e38-9b6a-2f3c1d0e5a11'
+const ADA = { id: '11111111-1111-4111-8111-111111111111', email: 'ada@example.com', createdAt: '' }
+const result = {
+  schemaVersion: 1,
+  attempts: [1, 2, 3, 4, 5].map((index) => ({ index, outcome: 'valid', reactionMs: 240, delayMs: 1500 })),
+}
+
+function setup({
+  auth = { status: 'authenticated', user: ADA },
+  stored = null,
+  submit = async () => ({ kind: 'saved' }),
+}: {
+  auth?: AuthState
+  stored?: Record<string, unknown> | null
+  submit?: () => Promise<SubmitOutcome>
+} = {}) {
+  let emit: (event: GameEvent) => void = () => {}
+  const map = new Map<string, string>()
+  if (stored) map.set(STORAGE_KEY, JSON.stringify(stored))
+  const storage: KeyValueStorage = {
+    get: (key) => map.get(key) ?? null,
+    set: (key, value) => void map.set(key, value),
+    remove: (key) => void map.delete(key),
+  }
+  const store = createPlaySessionStore({
+    host: {
+      subscribe: (listener) => {
+        emit = listener
+        return () => {}
+      },
+      sendMessage: vi.fn(() => true),
+    },
+    auth: {
+      getState: () => auth,
+      subscribe: () => () => {},
+      markAnonymous: vi.fn(),
+      load: vi.fn(async () => {}),
+    },
+    submit: vi.fn(submit),
+    storage,
+    newId: () => ID,
+    sleep: () => new Promise(() => {}),
+  })
+  store.start()
+  render(
+    <MemoryRouter>
+      <PlayPage store={store} />
+    </MemoryRouter>,
+  )
+  return { emit: (event: GameEvent) => emit(event), map }
+}
+
+const game = () => document.querySelector('.unity-game')
+const status = () => screen.getByTestId('save-status')
+const stored = (changes: Record<string, unknown> = {}) => ({
+  id: ID,
+  result,
+  ownerId: ADA.id,
+  state: 'pending',
+  ...changes,
+})
+
+describe('play page', () => {
+  it('shows the game when there is no result', () => {
+    setup()
+
+    expect(game()).not.toBeNull()
+    expect(screen.queryByTestId('session-result')).not.toBeInTheDocument()
+  })
+
+  it('saves an authenticated player’s result automatically', async () => {
+    const { emit } = setup()
+
+    emit({ type: 'sessionCompleted', payload: result })
+
+    expect(await screen.findByText('Saved to your account.')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Play again' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Discard and play again' })).not.toBeInTheDocument()
+  })
+
+  it('asks a guest to log in or register to save, with links back to /play', async () => {
+    const { emit } = setup({ auth: { status: 'anonymous' } })
+
+    emit({ type: 'sessionCompleted', payload: result })
+
+    expect(await screen.findByText(/to save this result/)).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Log in' })).toHaveAttribute('href', '/login')
+    expect(screen.getByRole('link', { name: 'register' })).toHaveAttribute('href', '/register')
+    expect(screen.getByRole('button', { name: 'Discard and play again' })).toBeInTheDocument()
+  })
+
+  it('does not mount the game while a restored submission is unresolved', async () => {
+    const { map } = setup({ auth: { status: 'anonymous' }, stored: stored({ ownerId: null }) })
+
+    expect(game()).toBeNull()
+    expect(screen.getByTestId('game-hidden')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Discard and play again' }))
+
+    expect(game()).not.toBeNull()
+    expect(map.has(STORAGE_KEY)).toBe(false)
+  })
+
+  it('shows a restored failed submission with Retry and Discard', () => {
+    setup({ stored: stored({ state: 'failed' }) })
+
+    expect(status()).toHaveTextContent('Could not save this result.')
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Discard and play again' })).toBeInTheDocument()
+  })
+
+  it.each([
+    [409, 'belongs to another account', false],
+    [422, 'rejected this result as invalid', false],
+    [403, 'origin check', true],
+    [404, 'unexpected answer (HTTP 404)', true],
+  ])('explains a rejected %i (Retry offered: %s)', (code, text, retry) => {
+    setup({ stored: stored({ state: 'rejected', status: code }) })
+
+    expect(status()).toHaveTextContent(text)
+    expect(screen.queryByRole('button', { name: 'Retry' }) !== null).toBe(retry)
+    expect(screen.getByRole('button', { name: 'Discard and play again' })).toBeInTheDocument()
+  })
+
+  it('tells an unavailable server apart from a logged-out user', () => {
+    setup({ auth: { status: 'unavailable' }, stored: stored() })
+
+    expect(status()).toHaveTextContent("Can't reach the server")
+    expect(screen.queryByRole('link', { name: 'Log in' })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument()
+  })
+
+  it('says when a result belongs to another account', () => {
+    setup({ stored: stored({ ownerId: '22222222-2222-4222-8222-222222222222' }) })
+
+    expect(status()).toHaveTextContent('played with a different account')
+  })
+
+  it('shows the invalid-result error with Play again', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    const { emit } = setup()
+
+    emit({ type: 'sessionCompleted', payload: { schemaVersion: 1, attempts: [] } })
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('invalid result')
+    expect(screen.getByRole('button', { name: 'Play again' })).toBeInTheDocument()
+  })
+})

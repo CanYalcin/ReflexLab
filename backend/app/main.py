@@ -8,7 +8,7 @@ from fastapi.responses import JSONResponse
 
 from app.config import Settings, get_settings
 from app.db import create_db_engine
-from app.routers import auth, health
+from app.routers import auth, health, sessions
 from app.security import OriginCheckMiddleware, prepare_password_hashing
 
 
@@ -46,4 +46,5 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.add_exception_handler(RequestValidationError, validation_error_handler)
     app.include_router(health.router, prefix="/api")
     app.include_router(auth.router, prefix="/api")
+    app.include_router(sessions.router, prefix="/api")
     return app
