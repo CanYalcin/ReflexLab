@@ -29,6 +29,12 @@ services:
       DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-reflexlab}:${POSTGRES_PASSWORD:-reflexlab}@db:5432/${POSTGRES_DB:-reflexlab}
       # Browser origin of the Vite dev server; the Vite proxy forwards it unchanged.
       ALLOWED_ORIGINS: http://localhost:5173
+      APP_ENV: development
+      # Plain HTTP locally, so no Secure flag. Production enforces COOKIE_SECURE=true.
+      COOKIE_SECURE: "false"
+      # Optional locally: unset or empty means a random per-process secret (sessions end on
+      # restart). Set JWT_SECRET in .env to keep sessions across reloads. Never commit a secret.
+      JWT_SECRET: ${JWT_SECRET:-}
       # Windows bind mounts don't deliver file-change events into the container.
       WATCHFILES_FORCE_POLLING: "true"
     # Local development only: migrate, then serve with auto-reload. In production,

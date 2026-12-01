@@ -61,6 +61,8 @@ npm run build
 
 - Use `127.0.0.1`, not `localhost`, for local Postgres and API URLs. `localhost` resolves to `::1` first, and the IPv4-only port mappings then stall until timeout.
 - **After every Unity WebGL build**, `ProjectSettings.asset` gains a stale `preloadedAssets` entry for `InputSystem_Actions`: the Input System adds it for the build, Unity saves it, and the removal happens only in memory. Never commit it; run File › Save Project (or `AssetDatabase.SaveAssets()`) to write back `preloadedAssets: []`.
+- **Auth locally:** `JWT_SECRET` is optional in development. Without it the API uses a random per-process secret, so sessions end whenever the API reloads; set it in `.env` to keep them. Production refuses to start without a 32+ character secret and `COOKIE_SECURE=true`.
+- **Manual API calls** (curl and the like) must send `Origin: http://localhost:5173` on POST requests, or they get 403.
 - Open the app at `http://localhost:5173`. That is the origin the API allows; `127.0.0.1:5173` would fail the Origin check on POSTs.
 - **Claude Code's internal shell only.** If Vitest reports "failed to find the current suite", the shell inherited a lowercase drive letter (`c:\`) from the VS Code extension host, and Vitest loads itself twice. Run `cd "$(pwd -W)"` first.
   - Real terminals are not affected. Git Bash (login, non-login or interactive) and PowerShell all normalize to `C:\`, even when started in `c:\` (verified 2026-12-01).

@@ -30,7 +30,7 @@ The FastAPI default error format is used:
 { "detail": "Invalid email or password" }
 ```
 
-Validation errors (`422`) use FastAPI's list form:
+Validation errors (`422`) use FastAPI's list form, limited to `loc`, `msg` and `type`. The submitted value (`input`) is never echoed, so a rejected password cannot leak through a response:
 
 ```json
 { "detail": [ { "loc": ["body", "attempts", 0, "reactionMs"], "msg": "…", "type": "…" } ] }
