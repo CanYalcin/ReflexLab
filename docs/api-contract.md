@@ -284,6 +284,12 @@ canvas.dispatchEvent(new CustomEvent("reflexlab", {
 | Call | Effect |
 |---|---|
 | `unityInstance.SendMessage("GameBridge", "StartNewSession")` | Resets the game to `Idle` for a new session. Not needed for the first session: Unity starts in `Idle`. |
+| `unityInstance.SendMessage("GameBridge", "PauseGame")` | The game is hidden (the user left `/play`). Unity stops accepting input, throttles its frame rate, and discards an active attempt; a discarded attempt is never recorded. Idempotent. |
+| `unityInstance.SendMessage("GameBridge", "ResumeGame")` | The game is shown again. Unity restores input and frame rate and restarts the discarded attempt with a new delay. Idempotent. |
+
+React sends `PauseGame` and `ResumeGame` from the page-lifetime host only; page components never call them directly (architecture §4, item 7).
+
+Events used by the M1 spike only, and not part of this contract: `probeSample`, `attemptDiscarded` and `attemptRestarted`.
 
 ### 6.3 React responsibilities on `sessionCompleted`
 

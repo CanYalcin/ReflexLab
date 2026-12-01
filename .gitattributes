@@ -3,6 +3,17 @@
 # and keeps Unity YAML diffs stable. Binary files are auto-detected and left alone.
 * text=auto eol=lf
 
+# Unity serializes empty YAML fields with a trailing space ("userData: ", "m_Name: ",
+# "Standalone: "). Keep Unity's format: disable only the end-of-line whitespace check, and only
+# for Unity-serialized YAML. C#, .jslib, .asmdef, JSON and all non-Unity files keep full checks.
+ReflexLabUnity/**/*.meta        whitespace=-blank-at-eol
+ReflexLabUnity/**/*.unity       whitespace=-blank-at-eol
+ReflexLabUnity/**/*.asset       whitespace=-blank-at-eol
+ReflexLabUnity/**/*.prefab      whitespace=-blank-at-eol
+ReflexLabUnity/**/*.mat         whitespace=-blank-at-eol
+ReflexLabUnity/**/*.anim        whitespace=-blank-at-eol
+ReflexLabUnity/**/*.controller  whitespace=-blank-at-eol
+
 # Windows-only scripts keep CRLF.
 *.bat   text eol=crlf
 *.cmd   text eol=crlf

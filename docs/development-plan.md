@@ -9,7 +9,7 @@
 | Milestone | Days | Status |
 |---|---|---|
 | M0 Foundations (docs, repo hygiene, local Postgres) | 0 | ✅ Done (2026-12-01) |
-| M1 Walking skeleton and integration spike | 1–2 | 🚧 Part A (backend, frontend, CI) done, in review; Part B (Unity spike) pending |
+| M1 Walking skeleton and integration spike | 1–2 | 🚧 Part A done (CI green). Part B: spike, persistent instance (D19) and package cleanup (D20) done, in review |
 | M2 Authentication | 3 | — |
 | M3 Unity game | 4–5 | — |
 | M4 Sessions end to end | 6–7 | — |
@@ -102,6 +102,7 @@ Every milestone ends with:
 ## M3: Unity game (Days 4–5)
 
 - `ReactionTest` state machine with an injected clock and random source. All rules from [architecture.md §5](architecture.md#5-game-rules-and-timing).
+- `PauseGame`/`ResumeGame` and focus loss share one discard-and-restart routine (D19).
 - EditMode tests:
   - 5 attempts;
   - delay bounds;
@@ -129,6 +130,7 @@ Every milestone ends with:
   - `AuthContext`, `RequireAuth`, login and register pages;
   - play page: bridge payload validation, pending submission with retry, saved result, "Play again".
 - **Frontend tests:** bridge payload validation and mapping; auth redirect behaviour.
+- Play-flow state (pending submission, last result) lives above the route, like the Unity instance (D19), so leaving and returning to `/play` keeps it.
 - **🎯 Milestone: full local flow.** Register → play 5 attempts → session saved → visible in the database.
 
 ## M5: Statistics and history (Day 8)

@@ -60,6 +60,7 @@ npm run build
 ### Local gotchas (Windows)
 
 - Use `127.0.0.1`, not `localhost`, for local Postgres and API URLs. `localhost` resolves to `::1` first, and the IPv4-only port mappings then stall until timeout.
+- **After every Unity WebGL build**, `ProjectSettings.asset` gains a stale `preloadedAssets` entry for `InputSystem_Actions`: the Input System adds it for the build, Unity saves it, and the removal happens only in memory. Never commit it; run File › Save Project (or `AssetDatabase.SaveAssets()`) to write back `preloadedAssets: []`.
 - Open the app at `http://localhost:5173`. That is the origin the API allows; `127.0.0.1:5173` would fail the Origin check on POSTs.
 - **Claude Code's internal shell only.** If Vitest reports "failed to find the current suite", the shell inherited a lowercase drive letter (`c:\`) from the VS Code extension host, and Vitest loads itself twice. Run `cd "$(pwd -W)"` first.
   - Real terminals are not affected. Git Bash (login, non-login or interactive) and PowerShell all normalize to `C:\`, even when started in `c:\` (verified 2026-12-01).
@@ -77,7 +78,7 @@ npm run build
 - **Zero cost.** Never purchase anything or create billable cloud resources. Any AWS or other external resource requires the user's explicit approval first. Deployment work is deferred until the app works fully locally.
   - If a free service's pricing or usage policy changes (for example GHCR, the preferred container registry, see D16 in the architecture doc), stop and ask.
   - Never switch automatically to ECR or any other potentially paid alternative.
-- **Unity packages.** Do not remove or modify packages, especially `com.unity.ai.assistant` and anything MCP-related, without explicit approval. Removals happen only after a dependency audit confirms a package is unnecessary.
+- **Unity packages.** Do not add, remove or modify packages without explicit approval and a dependency audit. Keep `com.unity.ai.assistant` (MCP), `com.unity.pipeline` (CLI) and the whole `com.unity.feature.2d` bundle (D21). Inventory: [architecture.md §3](docs/architecture.md#3-unity-game-reflexlabunity).
 - **Unity WebGL settings.** Do not change compression settings. Use Development Builds for integration work until production compression is decided.
 - **Never commit** Unity `Library/`, `Temp/`, `Obj/`, `Logs/` or `UserSettings/`. The WebGL `Build/` output stays git-ignored until the user approves committing a production build.
 - **Unity is a pure game client.** It never handles auth, tokens, URLs, API calls or persistence. It emits results to React through the bridge.
@@ -94,6 +95,7 @@ npm run build
   - Frontend: Vitest.
   - Unity: Unity Test Framework, EditMode.
 - **Line endings:** LF everywhere, enforced by `.gitattributes`. Windows scripts (`.bat`, `.cmd`, `.ps1`) use CRLF.
+- **Whitespace:** `git diff --cached --check` must be clean before every commit. The only exception is Unity-serialized YAML under `ReflexLabUnity/` (`.meta`, `.unity`, `.asset`, `.prefab`, `.mat`, `.anim`, `.controller`; `whitespace=-blank-at-eol`), because Unity writes empty fields with a trailing space. Use `--cached` after staging: plain `git diff --check` does not cover new untracked files.
 
 ## Unity MCP
 

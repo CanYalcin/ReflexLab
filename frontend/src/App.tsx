@@ -5,10 +5,10 @@ import {
   HistoryPage,
   LoginPage,
   NotFoundPage,
-  PlayPage,
   RegisterPage,
   SessionDetailPage,
 } from './pages/placeholders'
+import { PlayPage } from './pages/PlayPage'
 
 export function App() {
   return (

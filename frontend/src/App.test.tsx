@@ -4,6 +4,9 @@ import { describe, expect, it, vi } from 'vitest'
 
 import { App } from './App'
 
+// /play mounts the Unity game; keep its loader pending so no script is injected.
+vi.mock('./game/unityLoader', () => ({ createUnity: vi.fn(() => new Promise(() => {})) }))
+
 function renderAt(path: string) {
   // The dashboard checks API health on mount; keep it pending so no network is used.
   vi.stubGlobal('fetch', vi.fn(() => new Promise<Response>(() => {})))

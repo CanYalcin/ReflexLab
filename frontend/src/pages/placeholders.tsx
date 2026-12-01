@@ -22,10 +22,6 @@ export function RegisterPage() {
   return <h1>Register</h1>
 }
 
-export function PlayPage() {
-  return <h1>Play</h1>
-}
-
 export function HistoryPage() {
   return <h1>History</h1>
 }

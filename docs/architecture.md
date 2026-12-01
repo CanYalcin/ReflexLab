@@ -66,11 +66,40 @@ Assets/_Project/
 
 The state machine is plain C# with an injected clock and random source. All game rules are covered by fast EditMode tests, without Play Mode or a browser.
 
-### Package policy
+### Package inventory and policy
 
-- **Unity MCP status:** verified working on 2026-12-01. Console reads and package queries succeed.
-- **Packages:** none are removed or changed without approval. `com.unity.ai.assistant` and anything MCP-related are kept.
-- **Removal process:** a dependency audit (Milestone 1) produces a list of candidate packages with evidence. Only packages confirmed unnecessary are removed, after review.
+**Policy**
+
+- No package is added or removed without approval and a dependency/usage audit.
+- `com.unity.ai.assistant` (provides the Unity MCP bridge) and `com.unity.pipeline` (Unity CLI connection) are kept.
+- Removals go through Unity Package Manager in small batches. After each batch: compilation, missing-script scan, console, MCP and CLI connectivity, and settings diff.
+
+**Retained direct packages** (after the M1 cleanup, D20)
+
+| Package | Why it stays |
+|---|---|
+| `com.unity.ai.assistant` 2.23.0-pre.1 | Unity MCP bridge (`Unity.AI.MCP.*`) |
+| `com.unity.pipeline` 1.0.1 | Unity CLI ↔ Editor connection |
+| `com.unity.inputsystem` 1.19.0 | Game input |
+| `com.unity.ugui` 2.0.0 | TextMeshPro for the game UI (M3) |
+| `com.unity.test-framework` 1.6.0 | EditMode tests; also required by `pipeline` and `ide.visualstudio` |
+| `com.unity.ide.rider`, `com.unity.ide.visualstudio` | IDE integration |
+| `com.unity.feature.2d` 2.0.2 | 2D bundle (2D Animation, Sprite, SpriteShape, Tilemap and Tilemap Extras, PSD and Aseprite importers, Pixel Perfect, 2D Tooling). **Kept intact on purpose (D21)**, for possible future 2D animation and visual features, even though some members are unused today. Not to be removed, replaced or split |
+| `com.unity.modules.*` | Built-in engine modules (unchanged) |
+
+**Removed in M1** (D20): `com.unity.ai.inference` 2.6.1 (and, automatically, `com.unity.dt.app-ui` 2.1.1), `com.unity.visualscripting` 1.9.10, `com.unity.timeline` 1.8.11, `com.unity.collab-proxy` 2.11.4, `com.unity.multiplayer.center` 1.0.1. Burst, Collections and Mathematics remain, because retained packages (2D Animation, AI Assistant) still need them.
+
+**Side effect accepted:** AI Assistant's optional local "Asset Knowledge" search (SigLip2 model) requires Sentis and is now disabled. Its code is guarded by `SENTIS_AVAILABLE`; MCP does not use it.
+
+**Transitive dependencies** are left to Unity Package Manager; none are removed by hand. After D20, the lock file holds 61 packages (67 before).
+
+### Project settings in Git
+
+- Everything under `ProjectSettings/` is tracked, including `SceneTemplateSettings.json`. That file holds Unity's default Scene Template settings, not user customisation.
+  - Its `UnityEngine.Timeline.TimelineAsset` entry is kept. The type list is hardcoded in Unity's `UnityEditor.SceneTemplateModule`, which also lists types from packages this project never had, so the entry is part of Unity's built-in defaults rather than a Timeline-package leftover.
+- Unity-serialized YAML under `ReflexLabUnity/` (`.meta`, `.unity`, `.asset`, `.prefab`, `.mat`, `.anim`, `.controller`) has a `.gitattributes` exception (`whitespace=-blank-at-eol`). Unity writes empty fields with a trailing space (`userData: `, `m_Name: `, `Standalone: `), and that format is kept. C#, `.jslib`, `.asmdef`, JSON and all non-Unity files keep full whitespace checks.
+- Settings that went stale in M1 were removed through the Editor API only: the build-time `preloadedAssets` leftover, the Sentis/App UI defines, and the dangling `com.unity.dt.app-ui` config object.
+- **Every WebGL build** writes the `preloadedAssets` leftover back to disk; the Input System only removes it in memory. Re-save project settings after building, and never commit that entry.
 
 ## 4. Unity ↔ React integration
 
@@ -79,24 +108,30 @@ The exact message contract is in [api-contract.md §6](api-contract.md#6-unity--
 1. **One-way data flow for results.** Unity → React through a `.jslib` function that dispatches a `CustomEvent("reflexlab")` on the Unity canvas (`Module.canvas`).
    - The event is scoped to the instance's own element, not `window`.
    - The payload is a versioned JSON string.
-2. **Minimal control channel.** React → Unity is a single message: `SendMessage("GameBridge", "StartNewSession")`.
-3. **Handshake.** React attaches its canvas listener *before* calling `createUnityInstance`. Unity emits `ready` once the scene can accept input, so no early event is lost.
+2. **Minimal control channel.** React → Unity uses three messages: `StartNewSession`, `PauseGame` and `ResumeGame`, all via `SendMessage("GameBridge", ...)`.
+3. **Handshake.** The host attaches its canvas listener when it creates the canvas, *before* calling `createUnityInstance`. Unity emits `ready` once the scene can accept input, so no early event is lost.
 4. **Editor parity.** In the Editor, `EditorEventSink` logs the same JSON to the console. jslib calls are compiled only under `UNITY_WEBGL && !UNITY_EDITOR`.
-5. **Own loader wrapper, no `react-unity-webgl`.** The loader is about 100 lines:
-   - inject `*.loader.js`;
-   - call `createUnityInstance`;
-   - await `instance.Quit()` on unmount;
-   - guard against React StrictMode double-mounting with a ref.
+5. **Own loader and host, no `react-unity-webgl`.** About 250 lines in total:
+   - `unityLoader.ts` injects `*.loader.js` once and calls `createUnityInstance`;
+   - `unityHost.ts` owns the single canvas and instance for the page lifetime (item 7);
+   - `UnityGame.tsx` only attaches and detaches the host.
 
    This avoids a dependency and any wait on third-party Unity 6 support.
 6. **Keyboard capture.** Set `WebGLInput.captureAllKeyboardInput = false`, so Unity takes keystrokes only when its canvas has focus and never breaks React inputs. The canvas gets `tabIndex` and focus on pointer down.
-7. **Lifecycle.** At most one Unity instance per page. The game lives on the `/play` route only. The browser cannot fully release WebGL memory, so the instance is not recreated on every render.
+7. **Lifecycle: one persistent instance per page load (D19).**
+   - **Why:** Unity 6000.3's `Quit()` does not release an instance's WebAssembly memory (M1 spike: about 67 MB per instance in the Development Build, reproduced without React). Recreating the instance on every visit to `/play` would grow memory without bound.
+   - **Lazy creation:** the instance is created on the first visit to `/play`, never earlier.
+   - **Above the route level:** `unityHost` is a module-level singleton, independent of React's lifecycle. That makes it immune to StrictMode double-mounts and route changes.
+   - **Leaving `/play`:** the canvas is moved into a hidden holder that stays in the document (`visibility:hidden`, so it cannot be focused or clicked), and the host sends `PauseGame`.
+   - **Returning:** the same canvas element is moved back, and the host sends `ResumeGame`. No second instance is ever created during a page lifetime.
+   - **Coalescing:** visibility changes within one tick are merged, so a StrictMode remount (attach → detach → attach) sends nothing to Unity.
+   - **Pause in Unity:** input is disabled, an active attempt is discarded, and vSync is turned off with `targetFrameRate` set to 1 (Unity ignores `targetFrameRate` while vSync is on). Measured: about 1.4 frames per second while hidden, versus about 130 before.
+   - **Teardown:** `Quit()` is reserved for real teardown: `unityHost.destroy()`, called by Vite HMR dispose and by tests. The canvas stays in the document until `Quit()` resolves, because Unity resolves its canvas through the document; a detached canvas made every quit log 8 Emscripten handler errors. Each canvas has a unique id.
 
 ### Build and placement
 
-- **Integration work:** Development Builds only. Compression settings are left unchanged; production compression and server headers are decided before deployment.
-  - **Known risk:** the project is configured for Brotli without decompression fallback. If the development build is Brotli-compressed, the Vite dev server will not serve it with `Content-Encoding: br`.
-  - The spike will show whether this happens. Options are then proposed for approval (for example, a small Vite middleware that sets the header). Settings are not changed silently.
+- **Integration work:** Development Builds only. Compression settings are left unchanged (Brotli, no decompression fallback); production compression and server headers are decided before deployment.
+  - M1 spike: Unity writes Development Builds uncompressed regardless of that setting, so the Vite dev server serves them without extra headers.
 - **Location:** only the `Build/` folder of the output is copied to `frontend/public/unity/Build/`. Build names are stable (`webGLNameFilesAsHashes: 0`).
 - **Git:** `Build/` stays git-ignored. A production build may be committed at deployment time, if its size is reasonable and the user approves; `.gitignore` then gets `!frontend/public/unity/Build/`.
   - CI does not build Unity: licence activation in CI (GameCI) costs more effort than it saves for a game that rarely changes.
@@ -121,7 +156,7 @@ The exact message contract is in [api-contract.md §6](api-contract.md#6-unity--
 - `Completed` ignores input until React sends `StartNewSession`.
 - Input during `Feedback` is ignored, so a late click cannot leak into the next attempt.
 
-**Focus loss.** If the tab or window loses focus during `Waiting` or `Signal`, the current attempt is discarded and restarted with a new delay. Browsers throttle hidden tabs, so the measurement would be meaningless. Nothing is recorded for the discarded attempt.
+**Focus loss and hiding.** If the tab or window loses focus during `Waiting` or `Signal`, the current attempt is discarded and restarted with a new delay. Browsers throttle hidden tabs, so the measurement would be meaningless. Nothing is recorded for the discarded attempt. Leaving `/play` follows the same rule: `PauseGame` discards the active attempt and `ResumeGame` restarts it (D19). The spike implements the pause path; M3's state machine wires both triggers to the same discard routine.
 
 **Measurement**
 
@@ -142,7 +177,10 @@ The exact message contract is in [api-contract.md §6](api-contract.md#6-unity--
 
 Results are best read as relative values. Comparisons within one user's history on the same device and browser are more meaningful than comparisons across devices or users. Absolute values are not lab-grade.
 
-> The input timestamp accuracy on WebGL is verified in the Milestone 1 spike before the game is built on it.
+> **Preliminary (M1 spike):** 10 synthetic presses in headless Chromium against a Development Build.
+> - `InputAction.CallbackContext.time` matched the browser event's `timeStamp` within about 2 ms, used the same clock as `Time.realtimeSinceStartupAsDouble`, and had 1 ms granularity.
+> - This is internal clock consistency only. Display, OS and input-device latency were not measured, so no accuracy claim is made.
+> - The approach is approved provisionally and should be re-checked on real hardware with a release build.
 
 ## 6. Authentication and security
 
@@ -252,7 +290,7 @@ frontend/src/
   main.tsx  App.tsx (routes)
   api/       client.ts (fetch wrapper, error mapping), types.ts
   auth/      AuthContext.tsx, RequireAuth.tsx
-  game/      UnityGame.tsx, unityLoader.ts, bridge.ts (event types, payload validation, mapping)
+  game/      unityHost.ts (page-lifetime instance), UnityGame.tsx, unityLoader.ts, bridge.ts
   pages/     Login, Register, Play, Dashboard, History, SessionDetail
   components/
 frontend/public/unity/Build/   Unity WebGL output (git-ignored until approved)
@@ -326,14 +364,19 @@ reflexlab.<portfolio-domain>  ──A record──►  EC2 (Elastic IP)
 | D16 | GHCR is the preferred container registry | Amazon ECR, other registries | Preferred only while GitHub's free usage policy for GitHub Packages fits the zero-cost constraint; re-verified before M7. If pricing or policy changes: **stop and ask the user** before switching. Never switch automatically to ECR or any other potentially paid service. |
 | D17 | oxlint for frontend linting (approved) | ESLint + typescript-eslint + plugins | The current Vite `react-ts` template ships oxlint: one dependency instead of about 5. The React plugin is enabled explicitly in `.oxlintrc.json`; `react/rules-of-hooks`, `react/exhaustive-deps` and the `correctness` category are errors, verified with a failing probe file. `npm run lint` also fails on warnings. |
 | D18 | Explicit minimal FastAPI dependencies (approved): `fastapi`, `uvicorn[standard]`; dev `httpx2`; `email-validator` added in M2 | `fastapi[standard]` (never installed) | The extra now also installs the OpenTelemetry SDK and exporter, Jinja2, multipart parsing and CLI tooling, none of which is used |
+| D19 | One persistent Unity instance per page load: created lazily on the first `/play` visit, then hidden and paused, never recreated (approved, option A) | Recreate per visit; full page load for `/play` | Unity's `Quit()` retains about 67 MB of WebAssembly memory per instance. Measured with D19: 1 instance and a flat JS heap across repeated visits |
+| D20 | Remove `com.unity.ai.inference`, `com.unity.visualscripting`, `com.unity.timeline`, `com.unity.collab-proxy`, `com.unity.multiplayer.center` (approved after audit) | Keep them | None is used or required by a retained package. Sentis alone was about 74% of the build's packed assets and caused all of its shader warnings. The AI Assistant's optional Sentis-based asset search is disabled as a result |
+| D21 | Keep the whole `com.unity.feature.2d` bundle (user decision) | Replace it with only the packages used now | Kept for possible future 2D animation and visual features. Cost: about 157 KB of 2D Animation/Common code in the build |
 
 ## 13. Open items
 
 | Item | Resolve by |
 |---|---|
-| WebGL input timestamp accuracy | Milestone 1 spike |
-| Development build compression vs. Vite dev server | Milestone 1 spike |
-| Unity package audit (removal candidates with evidence) | Milestone 1, approval required before any removal |
+| ~~WebGL input timestamp accuracy~~ | Resolved in the M1 spike: `InputAction.CallbackContext.time` matches the browser event's `timeStamp` within about 2 ms, uses the same clock as `Time.realtimeSinceStartupAsDouble`, and has 1 ms granularity. This is internal consistency only; physical display and input latency were not measured. |
+| ~~Development build compression vs. Vite dev server~~ | Resolved in the M1 spike: Development Builds are written uncompressed despite the Brotli setting, so Vite serves them as is. Production compression is still a Milestone 7 decision. |
+| ~~Unity instance memory retained after `Quit()`~~ | Resolved by D19 (persistent instance) |
+| ~~Unused `com.unity.feature.2d` members~~ | Kept intentionally (D21) |
+| ~~Unity package audit~~ | Done; removals in D20 |
 | AWS account eligibility and acceptable monthly cost; RDS vs. Postgres container | Before Milestone 7 |
 | Production compression format and Caddy headers | Milestone 7 |
-| Is the GitHub repository public? (affects free GHCR and Actions quotas) | Before Milestone 1 CI work |
+| ~~Is the GitHub repository public?~~ | Yes. Standard `ubuntu-latest` runners at no cost |
