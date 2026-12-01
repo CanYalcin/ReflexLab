@@ -14,6 +14,11 @@ ReflexLabUnity/**/*.mat         whitespace=-blank-at-eol
 ReflexLabUnity/**/*.anim        whitespace=-blank-at-eol
 ReflexLabUnity/**/*.controller  whitespace=-blank-at-eol
 
+# TextMeshPro Essential Resources: Unity-provided vendor files, kept exactly as imported from
+# com.unity.ugui (a re-import would overwrite edits). No whitespace checks, and out of GitHub
+# language statistics.
+"ReflexLabUnity/Assets/TextMesh Pro/**" -whitespace linguist-vendored
+
 # Windows-only scripts keep CRLF.
 *.bat   text eol=crlf
 *.cmd   text eol=crlf

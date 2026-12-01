@@ -258,7 +258,7 @@ canvas.dispatchEvent(new CustomEvent("reflexlab", {
 
 | `type` | Payload | When |
 |---|---|---|
-| `ready` | none (`""`) | The scene is initialised and accepting input. React hides its loading overlay. |
+| `ready` | none (`""`) | The scene is initialised and accepting input, which is after Unity's startup splash screen has finished. Emitted once per Unity instance. |
 | `sessionCompleted` | `SessionResult` JSON (below) | After the 5th attempt's outcome. Unity then ignores input until `StartNewSession`. |
 
 **`SessionResult` (schemaVersion 1)**
@@ -289,7 +289,7 @@ canvas.dispatchEvent(new CustomEvent("reflexlab", {
 
 React sends `PauseGame` and `ResumeGame` from the page-lifetime host only; page components never call them directly (architecture §4, item 7).
 
-Events used by the M1 spike only, and not part of this contract: `probeSample`, `attemptDiscarded` and `attemptRestarted`.
+There are no other events. The M1 spike's diagnostic events (`probeSample`, `attemptDiscarded`, `attemptRestarted`) were removed in M3. Development builds log state transitions to the browser console instead; those logs are not part of this contract.
 
 ### 6.3 React responsibilities on `sessionCompleted`
 

@@ -46,6 +46,15 @@ uv run alembic revision --autogenerate -m "..."   # new migration (ruff hooks fo
 uv run uvicorn app.main:create_app --factory --reload   # host run; stop the compose api first (port 8000)
 ```
 
+### Unity (Editor open; `cd ReflexLabUnity`)
+
+```bash
+unity status                                  # Editor connected and "ready"
+unity command test run --mode EditMode --caller plugin --skill unity-cli   # EditMode tests (Core rules)
+```
+
+WebGL Development Builds are made from the Editor (Build Profiles, or `BuildPipeline` through MCP) into `ReflexLabUnity/Builds/ReflexLab`. Copy only its `Build/` folder to `frontend/public/unity/Build/`, then re-save project settings (see the gotcha below).
+
 ### Frontend (`cd frontend`)
 
 ```bash

@@ -1,90 +1,72 @@
-import { useRef, useState, useSyncExternalStore } from 'react'
+import { useSyncExternalStore } from 'react'
 
-import type { GameEvent } from '../game/bridge'
-import { UnityGame, type UnityGameHandle } from '../game/UnityGame'
-import { unityHost } from '../game/unityHost'
+import { playSession } from '../game/playSession'
+import { summarize, type Attempt, type SessionResult } from '../game/sessionResult'
+import { UnityGame } from '../game/UnityGame'
 
-// M1 SPIKE PAGE: shows raw bridge traffic for the integration spike.
-// Replaced by the real play flow (validation, saving, results) in M4.
-//
-// The Unity instance outlives this page, so its traffic is logged by a module-level store that
-// subscribes to the host once; page-local state would reset on every visit while Unity keeps its
-// state. (M4: the real play-flow state must likewise live above the route.)
-
-type LoggedEvent = GameEvent & { id: number; at: string }
-type SpikeState = { events: LoggedEvent[]; sessionDone: boolean }
-
-let state: SpikeState = { events: [], sessionDone: false }
-let nextId = 1
-let subscribed = false
-const listeners = new Set<() => void>()
-
-function update(next: SpikeState) {
-  state = next
-  listeners.forEach((listener) => listener())
+const OUTCOME_LABELS: Record<Attempt['outcome'], string> = {
+  valid: 'Valid',
+  false_start: 'Too early',
+  timeout: 'Too slow',
 }
 
-function subscribeSpikeLog(listener: () => void) {
-  if (!subscribed) {
-    subscribed = true
-    unityHost.subscribe((event) => {
-      const logged = { ...event, id: nextId++, at: new Date().toISOString().slice(11, 23) }
-      update({
-        events: [logged, ...state.events].slice(0, 50),
-        sessionDone: event.type === 'sessionCompleted' ? true : state.sessionDone,
-      })
-    })
-  }
-  listeners.add(listener)
-  return () => listeners.delete(listener)
-}
-
-const getSpikeState = () => state
 const ignoreEvent = () => {}
 
 export function PlayPage() {
-  const gameRef = useRef<UnityGameHandle>(null)
-  const { events, sessionDone } = useSyncExternalStore(subscribeSpikeLog, getSpikeState)
-  const [keyboardCheck, setKeyboardCheck] = useState('')
-
-  const playAgain = () => {
-    if (gameRef.current?.sendMessage('StartNewSession')) update({ ...state, sessionDone: false })
-  }
+  const state = useSyncExternalStore(playSession.subscribe, playSession.getState)
 
   return (
-    <section className="play-spike">
+    <section className="play">
       <h1>Play</h1>
-      <p className="spike-note">
-        Integration spike: Unity emits bridge events; nothing is saved yet.
-      </p>
 
-      <UnityGame ref={gameRef} onEvent={ignoreEvent} />
+      <UnityGame onEvent={ignoreEvent} />
 
-      <div className="spike-controls">
-        <button type="button" onClick={playAgain} disabled={!sessionDone}>
+      {state.status === 'completed' && <SessionResultView result={state.result} />}
+      {state.status === 'invalid' && (
+        <p role="alert" className="play-error">
+          The game sent an invalid result ({state.error}). It was not used.
+        </p>
+      )}
+      {state.status !== 'playing' && (
+        <button type="button" className="play-again" onClick={() => playSession.playAgain()}>
           Play again
         </button>
-        <label>
-          Keyboard check (outside the game){' '}
-          <input
-            data-testid="keyboard-check"
-            value={keyboardCheck}
-            onChange={(event) => setKeyboardCheck(event.target.value)}
-          />
-        </label>
-      </div>
-
-      <h2>Bridge events</h2>
-      <ol className="event-log" data-testid="event-log" reversed>
-        {events.map((event) => (
-          <li key={event.id} data-event-type={event.type}>
-            <code>
-              {event.at} {event.type}
-              {event.payload !== null && ` ${JSON.stringify(event.payload)}`}
-            </code>
-          </li>
-        ))}
-      </ol>
+      )}
     </section>
+  )
+}
+
+function SessionResultView({ result }: { result: SessionResult }) {
+  const summary = summarize(result)
+  return (
+    <div className="session-result" data-testid="session-result">
+      <h2>Session result</h2>
+      <p className="session-summary">
+        {summary.validCount === 0
+          ? 'No valid reactions this time.'
+          : `Average ${summary.averageMs} ms · Best ${summary.bestMs} ms · ${summary.validCount}/${result.attempts.length} valid`}
+      </p>
+      <table>
+        <thead>
+          <tr>
+            <th scope="col">#</th>
+            <th scope="col">Outcome</th>
+            <th scope="col">Reaction</th>
+            <th scope="col">Delay</th>
+          </tr>
+        </thead>
+        <tbody>
+          {result.attempts.map((attempt) => (
+            <tr key={attempt.index} data-outcome={attempt.outcome}>
+              <td>{attempt.index}</td>
+              <td>{OUTCOME_LABELS[attempt.outcome]}</td>
+              <td>{attempt.reactionMs === null ? '—' : `${attempt.reactionMs} ms`}</td>
+              <td>{attempt.delayMs} ms</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <p className="session-note">Results are not saved yet.</p>
+    </div>
   )
 }
