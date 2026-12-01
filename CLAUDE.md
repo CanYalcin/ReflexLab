@@ -4,19 +4,54 @@ Minimal browser-based reaction time test. A Unity WebGL game is embedded in a Re
 
 Read before working on a feature:
 
-- [docs/architecture.md](docs/architecture.md): decisions, component boundaries, security model, data model.
-- [docs/api-contract.md](docs/api-contract.md): REST endpoints and the Unity ↔ React bridge contract.
-- [docs/development-plan.md](docs/development-plan.md): milestones, scope, current status.
+- [docs/architecture.md](docs/architecture.md): decisions (decision log D1–D21), component boundaries, Unity lifecycle, game rules and timing, security model, data model.
+- [docs/api-contract.md](docs/api-contract.md): REST endpoints and the Unity ↔ React bridge contract (SessionResult v1).
+- [docs/development-plan.md](docs/development-plan.md): milestones, scope, current status, and the **M4 handoff**.
+
+## Project status
+
+| Milestone | State |
+|---|---|
+| M0 Foundations | ✅ Done |
+| M1 Walking skeleton + Unity integration spike | ✅ Merged (PR #1) |
+| M2 Backend authentication | ✅ Merged (PR #2) |
+| M3 Reaction game (Unity + minimal React result view) | ✅ Merged (PR #3) |
+| **M4 Sessions end to end** | **Next. Not started; needs explicit approval and an agreed design first** ([handoff](docs/development-plan.md#m4-sessions-end-to-end-next)) |
+| M5 Statistics and history, M6 Hardening, M7 Deployment | Planned (M7 blocked on the cost decision) |
+
+## Essentials (details in the linked docs)
+
+- **Single origin:** React, `/api` and the Unity build are served from one origin (Vite proxy in development). No CORS; Unity never sees a URL (D1, D2).
+- **Unity is a pure game client.** It emits `ready` and `sessionCompleted` (SessionResult v1 JSON) on its canvas. React sends `StartNewSession`, `PauseGame`, `ResumeGame` via `SendMessage("GameBridge", ...)` ([contract §6](docs/api-contract.md#6-unity--react-bridge-contract)).
+- **One persistent Unity instance per page load** (D19). It is created lazily on the first `/play` visit, hidden and paused when leaving, and resumed on return; it is never recreated, because Unity's `Quit()` leaks about 67 MB of WebAssembly memory ([architecture §4](docs/architecture.md#4-unity--react-integration)).
+- **Game rules:** 5 attempts; delay 1000–3500 ms; input before the signal or under 100 ms is `false_start`; no input within 2000 ms is `timeout`; ~1.2 s feedback; every outcome counts. Pausing or focus loss discards and restarts the active attempt. Input and `ready` wait for Unity's splash screen ([architecture §5](docs/architecture.md#5-game-rules-and-timing)).
+- **Timing:** the signal time comes from `Time.realtimeSinceStartupAsDouble` in the frame that shows it; the input time from `InputAction.CallbackContext.time`; the result is integer milliseconds. Internal consistency only, no lab-grade accuracy claims.
+- **Auth (M2):**
+  - Argon2id (`pwdlib`); HS256-only JWT (`sub`, `iat`, `exp` = 24 h) in an HttpOnly, SameSite=Strict cookie on `Path=/api`.
+  - Origin check on every state-changing request; identical 401 for unknown user and wrong password.
+  - Stateless: no revocation, no refresh tokens, no rate limiting (accepted MVP limits) ([architecture §6](docs/architecture.md#6-authentication-and-security)).
+
+## Technology stack (exact versions in the lockfiles)
+
+| Area | Stack |
+|---|---|
+| Unity | 6.3 LTS `6000.3.11f1`, Built-in RP, Input System 1.19, uGUI/TextMeshPro 2.0, Test Framework 1.6, WebGL target |
+| Frontend | React 19.3, react-router 8.5, Vite 8.4, TypeScript 7.0 (native compiler), Vitest 5.1, Testing Library, oxlint 1.96; Node 24 |
+| Backend | Python 3.13 (uv 0.11.2), FastAPI 0.165 / Starlette 1.10, Pydantic 2.14, SQLAlchemy 2.1 (sync) + psycopg 3.3, Alembic 1.20, PyJWT 2.15, pwdlib 0.4 (Argon2), pytest 9.2, ruff 0.17 |
+| Data and infra | PostgreSQL 17 (Docker Compose locally), GitHub Actions CI on `ubuntu-latest`; deployment target EC2 + Compose + Caddy + RDS (deferred, M7) |
 
 ## Repository layout
 
 ```text
-backend/          FastAPI app, SQLAlchemy models, Alembic migrations, pytest
-frontend/         React + TypeScript + Vite; Unity build is served from public/unity/Build/
-ReflexLabUnity/   Unity 6.3 LTS project (2D, Built-in RP), WebGL target
+backend/          FastAPI app (app/), Alembic migrations (alembic/versions 0001, 0002), pytest (tests/)
+frontend/         React + TypeScript + Vite; src/game/ holds the Unity host, loader, bridge and play state;
+                  Unity build is served from public/unity/Build/ (git-ignored)
+ReflexLabUnity/   Unity project: Assets/_Project/{Scripts/Core, Scripts/Runtime, Scripts/Tests/EditMode,
+                  Scenes/Game.unity, Plugins/WebGL}; Assets/TextMesh Pro/ (vendor resources)
 infrastructure/   Local Postgres init script; later the production compose file and Caddyfile
 docs/             Architecture, API contract, development plan
-docker-compose.yml  Local development services
+.github/workflows/ci.yml   Backend (ruff, pytest) and frontend (oxlint, tsc, vitest, build) jobs
+docker-compose.yml         Local development services (db, api)
 ```
 
 ## Commands
@@ -66,6 +101,10 @@ npm test                          # vitest run
 npm run build
 ```
 
+### Manual play test
+
+`docker compose up -d --build`, then `cd frontend && npm run dev`, then open **http://localhost:5173/play**. The first load of the ~87 MB Development Build takes a few seconds, followed by the Unity splash screen (input is ignored until it finishes).
+
 ### Local gotchas (Windows)
 
 - Use `127.0.0.1`, not `localhost`, for local Postgres and API URLs. `localhost` resolves to `::1` first, and the IPv4-only port mappings then stall until timeout.
@@ -75,6 +114,33 @@ npm run build
 - Open the app at `http://localhost:5173`. That is the origin the API allows; `127.0.0.1:5173` would fail the Origin check on POSTs.
 - **Claude Code's internal shell only.** If Vitest reports "failed to find the current suite", the shell inherited a lowercase drive letter (`c:\`) from the VS Code extension host, and Vitest loads itself twice. Run `cd "$(pwd -W)"` first.
   - Real terminals are not affected. Git Bash (login, non-login or interactive) and PowerShell all normalize to `C:\`, even when started in `c:\` (verified 2026-12-01).
+- **Unity MCP drops during domain reloads** (after script changes, asset refreshes or entering Play Mode). Wait with `unity status --until-ready`, then retry. MCP refuses APIs that can open dialogs (e.g. `AssetDatabase.DeleteAsset`); use the CLI's `unity command asset delete --confirm true` instead.
+
+## Validation (run all before asking to commit a milestone)
+
+| Suite | Command | Expected (after M3) |
+|---|---|---|
+| Backend | `cd backend && uv run ruff check . && uv run ruff format --check . && uv run pytest` | ruff clean, **87 passed** |
+| Frontend | `cd frontend && npm run lint && npm run typecheck && npm test && npm run build` | clean, **58 passed** (7 files) |
+| Unity | `unity command test run --mode EditMode ...` (Editor open) | **37 passed** (ReactionTest 32, serializer 5) |
+| WebGL | Development Build of `Assets/_Project/Scenes/Game.unity` | succeeds with 0 warnings |
+| Git | `git diff --cached --check` after staging | clean |
+
+CI (`.github/workflows/ci.yml`) runs the backend and frontend suites on every push. Unity is not built or tested in CI (D11).
+
+## Git workflow
+
+- **One branch per milestone**, created from an up-to-date `main` (`git switch main && git pull --ff-only`), named `m<N>/<short-name>` (e.g. `m3/reaction-game`). Never commit directly to `main`.
+- **Non-milestone documentation work** uses a `docs/<name>` branch (e.g. `docs/project-documentation`), created the same way, and follows the same rules: explicit approval before committing and pushing, and the user reviews and merges the PR manually.
+- **Commit and push only when the user explicitly approves**, using the commit message the user specifies (conventional commits).
+- Before committing:
+  - Stage by explicit paths.
+  - Run `git diff --cached --check`.
+  - Confirm no secrets, `.env`, generated files, Unity `Library/`/`Temp/`/`Builds/` or WebGL output are staged.
+  - Confirm Unity packages and settings changes are intentional.
+- After pushing, watch GitHub Actions to completion and fix failures within the milestone's scope.
+- **Never open, merge or close pull requests.** The user creates and merges them.
+- **Every milestone ends with a review gate:** report, then stop. Never start the next milestone without explicit approval.
 
 ## Working agreement
 
@@ -82,7 +148,7 @@ npm run build
 - For any significant feature: inspect the existing code, explain the approach, list affected components, implement, run the relevant tests, summarize.
 - Do not modify unrelated files. Do not add a dependency without stating why it is needed.
 - Stay within the MVP scope in the development plan. Challenge unnecessary complexity.
-- Commit only when asked. Use conventional commit messages.
+- Report repository discrepancies (branch, sync state, missing merges) before acting on them; don't assume.
 
 ## Hard constraints
 
@@ -97,17 +163,19 @@ npm run build
 
 ## Conventions
 
-- **Python:** 3.13, pinned with uv. Sync SQLAlchemy 2.0 with psycopg 3. Every schema change goes through an Alembic migration; never `create_all`.
+- **Python:** 3.13, pinned with uv. Sync SQLAlchemy 2.x (2.0-style API) with psycopg 3. Every schema change goes through an Alembic migration; never `create_all`.
 - **API wire format:** camelCase JSON, produced by a Pydantic alias generator. Python code stays snake_case.
 - **TypeScript:** strict mode. Plain `fetch` wrapper, no data-fetching or form libraries.
-- **C#:** game rules live in plain C# classes with an injected clock. MonoBehaviours stay thin. Browser-only code is guarded with `#if UNITY_WEBGL && !UNITY_EDITOR`.
+- **C#:** game rules live in plain C# classes with an injected clock (`ReflexLab.Core`, no UnityEngine references). MonoBehaviours stay thin. Browser-only code is guarded with `#if UNITY_WEBGL && !UNITY_EDITOR`.
 - **Tests:**
-  - Backend: pytest against real Postgres (`reflexlab_test`), each test rolled back.
+  - Backend: pytest against real Postgres (`reflexlab_test`), each test rolled back. Never SQLite.
   - Frontend: Vitest.
-  - Unity: Unity Test Framework, EditMode.
+  - Unity: Unity Test Framework, EditMode, with fake clock and random source.
 - **Line endings:** LF everywhere, enforced by `.gitattributes`. Windows scripts (`.bat`, `.cmd`, `.ps1`) use CRLF.
-- **Whitespace:** `git diff --cached --check` must be clean before every commit. The only exception is Unity-serialized YAML under `ReflexLabUnity/` (`.meta`, `.unity`, `.asset`, `.prefab`, `.mat`, `.anim`, `.controller`; `whitespace=-blank-at-eol`), because Unity writes empty fields with a trailing space. Use `--cached` after staging: plain `git diff --check` does not cover new untracked files.
+- **Whitespace:** `git diff --cached --check` must be clean before every commit. Use `--cached` after staging: plain `git diff --check` does not cover new untracked files. Exactly two `.gitattributes` exceptions exist; all project-owned source files keep full checks:
+  - Unity-serialized YAML under `ReflexLabUnity/` (`.meta`, `.unity`, `.asset`, `.prefab`, `.mat`, `.anim`, `.controller`): `whitespace=-blank-at-eol`, because Unity writes empty fields with a trailing space.
+  - TextMeshPro vendor resources (`ReflexLabUnity/Assets/TextMesh Pro/**`): `-whitespace linguist-vendored`. They are kept exactly as imported and never edited.
 
 ## Unity MCP
 
-The `unity-mcp` tools are available while the Unity Editor is open. Use them for editor inspection, scene and asset work, and console checks. Read the console after any Unity change.
+The `unity-mcp` tools are available while the Unity Editor is open. Use them for editor inspection, scene and asset work, and console checks. Read the console after any Unity change. The Unity CLI (`unity status`, `unity command ...`, through `com.unity.pipeline`) also drives the open Editor; prefer it for package operations, asset deletion and running tests.

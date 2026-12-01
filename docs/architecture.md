@@ -163,7 +163,7 @@ The exact message contract is in [api-contract.md §6](api-contract.md#6-unity--
 - `Completed` ignores input until React sends `StartNewSession`.
 - Input during `Feedback` is ignored, so a late click cannot leak into the next attempt.
 
-**Focus loss and hiding.** If the tab or window loses focus during `Waiting` or `Signal`, the current attempt is discarded and restarted with a new delay. Browsers throttle hidden tabs, so the measurement would be meaningless. Nothing is recorded for the discarded attempt. Leaving `/play` follows the same rule: `PauseGame` discards the active attempt and `ResumeGame` restarts it (D19). The spike implements the pause path; M3's state machine wires both triggers to the same discard routine.
+**Focus loss and hiding.** If the tab or window loses focus during `Waiting` or `Signal`, the current attempt is discarded and restarted with a new delay. Browsers throttle hidden tabs, so the measurement would be meaningless. Nothing is recorded for the discarded attempt. Leaving `/play` follows the same rule: `PauseGame` discards the active attempt and `ResumeGame` restarts it (D19). Both triggers go through one discard-and-restart routine in `ReactionTest` (`PauseReason.Hidden` and `PauseReason.FocusLost`); the attempt restarts only once both reasons have cleared.
 
 **Measurement**
 
@@ -263,28 +263,32 @@ CREATE TABLE reaction_attempts (
 - **Integer milliseconds.** Measurements are frame-quantised, so fractional milliseconds would be false precision.
 - **Timestamps** are `timestamptz` in UTC. The frontend formats them in the browser's timezone.
 
-## 8. Backend (planned structure)
+## 8. Backend
+
+Built so far (M1–M2); planned items are marked.
 
 ```text
 backend/
   pyproject.toml  uv.lock  Dockerfile (python:3.13-slim)  alembic.ini
                   # Python 3.13 is pinned by the repo-root .python-version (uv resolves it upward)
-  alembic/versions/
+  alembic/versions/   0001_baseline, 0002_users            (sessions tables: M4)
   app/
-    main.py       app factory (uvicorn app.main:create_app --factory), router wiring
-    config.py     pydantic-settings
-    db.py         engine, session dependency
-    models.py     SQLAlchemy models
-    schemas.py    Pydantic models (camelCase aliases on the wire)
+    main.py       app factory (uvicorn app.main:create_app --factory), router wiring,
+                  422 handler without echoed input, dummy-hash warm-up at startup
+    config.py     pydantic-settings (APP_ENV, secrets rules)
+    db.py         engine, session dependency, naming convention
+    models.py     SQLAlchemy models: User                   (TestSession, ReactionAttempt: M4)
+    schemas.py    Pydantic models (camelCase aliases on the wire): Credentials, UserOut
     security.py   origin-check middleware (M1); hashing, JWT, cookie helpers, current_user (M2)
-    routers/      health.py auth.py sessions.py stats.py
-    stats.py      aggregation queries
-  tests/
+    routers/      health.py, auth.py                        (sessions.py: M4; stats.py: M5)
+    stats.py      aggregation queries                       (M5)
+  tests/          conftest (Postgres + per-test rollback), auth, tokens, models, config,
+                  health, origin check: 87 test runs
 ```
 
 **Implementation**
 
-- Synchronous SQLAlchemy 2.0 with `psycopg` 3. FastAPI runs sync endpoints in a thread pool; async adds complexity and gains nothing at this scale.
+- Synchronous SQLAlchemy 2.x (2.0-style API) with `psycopg` 3. FastAPI runs sync endpoints in a thread pool; async adds complexity and gains nothing at this scale.
 - No repository or service layers beyond `stats.py`. Routers use the session directly.
 
 **Dependencies**
@@ -295,16 +299,21 @@ backend/
 
 **Configuration** (environment variables): `APP_ENV` (`development` | `production`), `DATABASE_URL`, `ALLOWED_ORIGINS`, `JWT_SECRET`, `JWT_TTL_SECONDS` (86400), `COOKIE_SECURE`. Production rules: section 6.
 
-## 9. Frontend (planned structure)
+## 9. Frontend
+
+Built so far (M1–M3); planned items are marked.
 
 ```text
 frontend/src/
   main.tsx  App.tsx (routes)
-  api/       client.ts (fetch wrapper, error mapping), types.ts
-  auth/      AuthContext.tsx, RequireAuth.tsx
-  game/      unityHost.ts (page-lifetime instance), UnityGame.tsx, unityLoader.ts, bridge.ts
-  pages/     Login, Register, Play, Dashboard, History, SessionDetail
-  components/
+  api/       client.ts (fetch wrapper, ApiError), health.ts
+  auth/      AuthContext.tsx, RequireAuth.tsx                       (M4)
+  game/      unityHost.ts (page-lifetime instance), UnityGame.tsx, unityLoader.ts,
+             bridge.ts (event envelope), sessionResult.ts (v1 parser, summary),
+             playSession.ts (play state above the route)
+  pages/     PlayPage.tsx; placeholders.tsx for Dashboard, Login, Register, History,
+             SessionDetail                                           (real pages: M4/M5)
+  components/ HealthStatus.tsx
 frontend/public/unity/Build/   Unity WebGL output (git-ignored until approved)
 ```
 
@@ -320,7 +329,7 @@ frontend/public/unity/Build/   Unity WebGL output (git-ignored until approved)
 |---|---|
 | PostgreSQL 17 | `docker compose up -d db`. Bound to `127.0.0.1:5432`. Databases: `reflexlab` (dev) and `reflexlab_test` (tests) |
 | FastAPI | Compose service `api` (added in Milestone 1), or `uv run` on the host for debugging |
-| Vite dev server | On the host (`npm run dev`, port 5173). Proxies `/api` → `localhost:8000` |
+| Vite dev server | On the host (`npm run dev`, port 5173). Proxies `/api` → `127.0.0.1:8000` |
 | Unity | Editor; Development Builds copied into `frontend/public/unity/Build/` |
 
 ## 11. Deployment (deferred: nothing is created until the app works locally)
