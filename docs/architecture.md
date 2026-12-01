@@ -44,27 +44,33 @@ Reflex Lab is a minimal browser-based reaction time test. It is a portfolio proj
 ## 3. Unity game (ReflexLabUnity)
 
 - Unity 6.3 LTS (`6000.3.11f1`), Built-in render pipeline, 2D feature set, new Input System only, Force Text serialization.
-- Visuals: one full-screen coloured area plus TextMeshPro text. No sprites, models or external assets.
+- Visuals: a full-screen background colour, a progress line ("Attempt 2 / 5"), one square per attempt coloured by outcome, and TextMeshPro text. No sprites, models or external assets. TextMeshPro's Essential Resources (default font, shaders, settings) are imported under `Assets/TextMesh Pro/`; they ship with the existing `com.unity.ugui` package.
 - Target platform: Web (WebGL). The React app loads the build; Unity's HTML template is not used.
 
-### Planned structure
+### Structure (M3)
 
 ```text
 Assets/_Project/
-  Scenes/Game.unity
-  Scripts/Runtime/              ReflexLab.Runtime.asmdef
-    ReactionTest.cs             pure C# state machine (no UnityEngine dependency beyond Mathf)
-    AttemptResult.cs            outcome + reactionMs + delayMs
-    IClock.cs                   injected time source (test seam)
+  Scenes/Game.unity             the only scene in Build Settings
+  Scripts/Core/                 ReflexLab.Core.asmdef (noEngineReferences: no UnityEngine at all)
+    ReactionTest.cs             state machine: phases, rules, pause reasons
+    AttemptResult.cs            outcome + reactionMs + delayMs (reactionMs only for valid)
+    IClock.cs, IRandomSource.cs injected time and delay sources (test seams); SystemRandomSource
     SessionResultSerializer.cs  hand-written JSON (JsonUtility cannot emit null for ints)
-    GameController.cs           MonoBehaviour: input, rendering, drives ReactionTest
-    GameBridge.cs               MonoBehaviour on GameObject "GameBridge"; receives SendMessage
+  Scripts/Runtime/              ReflexLab.Runtime.asmdef
+    GameController.cs           thin MonoBehaviour: input timestamps, Tick, pause/focus, renders
+    GameView.cs                 builds and draws the minimal UI in code
+    GameBridge.cs               on GameObject "GameBridge": SendMessage surface, emits events
+    UnityClock.cs               Time.realtimeSinceStartupAsDouble
     IGameEventSink.cs           WebGLEventSink (jslib) / EditorEventSink (Debug.Log)
-  Scripts/Tests/EditMode/       ReflexLab.Tests.EditMode.asmdef
+  Scripts/Tests/EditMode/       ReflexLab.Tests.EditMode.asmdef (references Core only)
   Plugins/WebGL/ReflexBridge.jslib
 ```
 
-The state machine is plain C# with an injected clock and random source. All game rules are covered by fast EditMode tests, without Play Mode or a browser.
+- The game rules live in `ReflexLab.Core`, which has no UnityEngine reference at all (`noEngineReferences`). The compiler therefore enforces that the rules stay independent of MonoBehaviour.
+- Every rule is covered by fast EditMode tests using a fake clock and random source: no Play Mode, browser or real waiting.
+- Run them against the open Editor with `unity command test run --mode EditMode`.
+- Development builds log state transitions (`[ReflexLab] phase Signal attempt 3`) to the browser console; release builds do not (`Debug.isDebugBuild`). These logs are a test aid, not part of the bridge contract.
 
 ### Package inventory and policy
 
@@ -109,7 +115,7 @@ The exact message contract is in [api-contract.md §6](api-contract.md#6-unity--
    - The event is scoped to the instance's own element, not `window`.
    - The payload is a versioned JSON string.
 2. **Minimal control channel.** React → Unity uses three messages: `StartNewSession`, `PauseGame` and `ResumeGame`, all via `SendMessage("GameBridge", ...)`.
-3. **Handshake.** The host attaches its canvas listener when it creates the canvas, *before* calling `createUnityInstance`. Unity emits `ready` once the scene can accept input, so no early event is lost.
+3. **Handshake.** The host attaches its canvas listener when it creates the canvas, *before* calling `createUnityInstance`. Unity emits `ready` once it accepts input, which is after Unity's startup splash screen has finished, so no early event is lost.
 4. **Editor parity.** In the Editor, `EditorEventSink` logs the same JSON to the console. jslib calls are compiled only under `UNITY_WEBGL && !UNITY_EDITOR`.
 5. **Own loader and host, no `react-unity-webgl`.** About 250 lines in total:
    - `unityLoader.ts` injects `*.loader.js` once and calls `createUnityInstance`;
@@ -152,7 +158,8 @@ The exact message contract is in [api-contract.md §6](api-contract.md#6-unity--
 
 **State machine:** `Idle → Waiting(delay) → Signal → Feedback → (next attempt | Completed)`.
 
-- `Idle` waits for a click, tap or Space to start the session.
+- `Idle` waits for a click, tap or Space to start the session. That press does not count as an attempt.
+- Input is ignored while Unity's startup splash screen is showing, so no attempt can start or false-start behind it. The splash itself is a Player Setting, left for M7.
 - `Completed` ignores input until React sends `StartNewSession`.
 - Input during `Feedback` is ignored, so a late click cannot leak into the next attempt.
 
@@ -161,7 +168,9 @@ The exact message contract is in [api-contract.md §6](api-contract.md#6-unity--
 **Measurement**
 
 - Signal time: taken from `Time.realtimeSinceStartupAsDouble` in the frame that makes the signal visible.
-- Input time: taken from the Input System event (`InputAction.CallbackContext.time`). It uses the same timebase.
+- Input time: taken from the Input System event (`InputAction.CallbackContext.time`), converted to the realtime clock by adding `Time.realtimeSinceStartupAsDouble − InputState.currentTime`. M1 measured that offset as 0 on WebGL, but the conversion does not assume it.
+- An input whose timestamp is earlier than the signal counts as a false start even if Unity handles it after the signal frame. An input timestamped 2000 ms or more after the signal is a timeout.
+- Pausing during `Feedback` keeps the result; on resume the feedback is shown again for its full 1.2 s.
 - `reactionMs = floor((inputTime − signalTime) × 1000)`. Truncation keeps every valid value below 2000.
 
 **Known limitations, shown to the user as a short disclaimer**
@@ -382,4 +391,5 @@ reflexlab.<portfolio-domain>  ──A record──►  EC2 (Elastic IP)
 | ~~Unity package audit~~ | Done; removals in D20 |
 | AWS account eligibility and acceptable monthly cost; RDS vs. Postgres container | Before Milestone 7 |
 | Production compression format and Caddy headers | Milestone 7 |
+| Unity's "Made with Unity" splash screen (Player Setting): keep or disable. Input and `ready` already wait for it | Milestone 7 |
 | ~~Is the GitHub repository public?~~ | Yes. Standard `ubuntu-latest` runners at no cost |

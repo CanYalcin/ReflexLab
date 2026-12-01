@@ -10,8 +10,8 @@
 |---|---|---|
 | M0 Foundations (docs, repo hygiene, local Postgres) | 0 | ✅ Done (2026-12-01) |
 | M1 Walking skeleton and integration spike | 1–2 | ✅ Done (Part A `c312bcb`, Part B `32c95d6`, CI green) |
-| M2 Authentication | 3 | 🚧 Done, in review (branch `m2/authentication`) |
-| M3 Unity game | 4–5 | — |
+| M2 Authentication | 3 | ✅ Done (`44b82bf`, merged to `main`) |
+| M3 Unity game | 4–5 | ✅ Done (branch `m3/reaction-game`; manual gameplay review passed) |
 | M4 Sessions end to end | 6–7 | — |
 | M5 Statistics and history | 8 | — |
 | M6 Hardening and polish | 9 | — |
@@ -115,6 +115,7 @@ Every milestone ends with:
   - serializer output, including `null`.
 - `GameController` rendering: coloured area and TMP text for idle, waiting, signal and feedback states. Input: mouse, touch and Space.
 - Real game scene replaces the spike scene. New development build.
+- React (minimal, for verification only): validate the `sessionCompleted` payload against schema v1 and show the result with "Play again". The result state lives above the route (D19). Nothing is saved until M4.
 
 ## M4: Sessions end to end (Days 6–7)
 
