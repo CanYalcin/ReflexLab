@@ -144,11 +144,26 @@ __pycache__/
 venv/
 .pytest_cache/
 .coverage
+htmlcov/
+.ruff_cache/
+.mypy_cache/
+*.egg-info/
 
 # Node / React
 node_modules/
 dist/
 .vite/
+coverage/
+*.tsbuildinfo
+
+# Unity WebGL build copied into the frontend (frontend/public/unity/Build/).
+# Already ignored by the Unity "**/[Bb]uild/" rule above, intentionally.
+# Development builds must never be committed. Once a production build is
+# approved for committing, add this line:
+#   !frontend/public/unity/Build/
+
+# Claude Code personal settings
+.claude/settings.local.json
 
 # Environment and secrets
 .env

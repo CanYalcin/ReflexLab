@@ -1,0 +1,105 @@
+:root {
+  font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  line-height: 1.5;
+  color-scheme: light dark;
+  color: #1f2328;
+  background-color: #ffffff;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    color: #e6edf3;
+    background-color: #0d1117;
+  }
+}
+
+body {
+  margin: 0;
+}
+
+.app-header {
+  display: flex;
+  align-items: center;
+  gap: 2rem;
+  padding: 0.75rem 1.5rem;
+  border-bottom: 1px solid color-mix(in srgb, currentColor 15%, transparent);
+}
+
+.brand {
+  font-weight: 700;
+}
+
+.app-header nav {
+  display: flex;
+  gap: 1rem;
+}
+
+.app-header a {
+  color: inherit;
+  text-decoration: none;
+  opacity: 0.7;
+}
+
+.app-header a.active {
+  opacity: 1;
+  font-weight: 600;
+}
+
+main {
+  max-width: 64rem;
+  margin: 0 auto;
+  padding: 1.5rem;
+}
+
+.health {
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+}
+
+.unity-game {
+  position: relative;
+  width: 100%;
+  max-width: 960px;
+  aspect-ratio: 16 / 9;
+  background: #1f2430;
+}
+
+.unity-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  outline: none;
+}
+
+.unity-canvas:focus-visible {
+  outline: 2px solid #16a34a;
+}
+
+.unity-overlay {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  margin: 0;
+  color: #e6edf3;
+}
+
+.unity-error {
+  color: #f87171;
+}
+
+.spike-note {
+  opacity: 0.7;
+}
+
+.spike-controls {
+  display: flex;
+  gap: 1.5rem;
+  align-items: center;
+  margin: 1rem 0;
+}
+
+.event-log {
+  font-size: 0.8rem;
+  max-height: 20rem;
+  overflow: auto;
+}

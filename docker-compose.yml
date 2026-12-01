@@ -1,0 +1,50 @@
+# Local development services.
+# The frontend (Vite) runs directly on the host for reliable file watching on Windows.
+name: reflexlab
+
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-reflexlab}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-reflexlab}
+      POSTGRES_DB: ${POSTGRES_DB:-reflexlab}
+    ports:
+      # Bound to loopback only: not reachable from the LAN.
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      # Runs only when the volume is first initialised. Creates reflexlab_test.
+      - ./infrastructure/postgres/init-test-db.sql:/docker-entrypoint-initdb.d/10-init-test-db.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+  api:
+    build: ./backend
+    environment:
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-reflexlab}:${POSTGRES_PASSWORD:-reflexlab}@db:5432/${POSTGRES_DB:-reflexlab}
+      # Browser origin of the Vite dev server; the Vite proxy forwards it unchanged.
+      ALLOWED_ORIGINS: http://localhost:5173
+      # Windows bind mounts don't deliver file-change events into the container.
+      WATCHFILES_FORCE_POLLING: "true"
+    # Local development only: migrate, then serve with auto-reload. In production,
+    # migrations run as a separate one-off step (docs/architecture.md, section 11).
+    command: >-
+      sh -c "alembic upgrade head &&
+      uvicorn app.main:create_app --factory --host 0.0.0.0 --port 8000 --reload --reload-dir app"
+    ports:
+      - "127.0.0.1:8000:8000"
+    volumes:
+      - ./backend/app:/app/app
+      - ./backend/alembic:/app/alembic
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  pgdata:

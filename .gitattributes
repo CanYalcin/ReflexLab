@@ -1,0 +1,46 @@
+# Normalize text to LF in the repository and in working trees on every OS.
+# LF in the working tree avoids broken shell scripts inside Linux containers
+# and keeps Unity YAML diffs stable. Binary files are auto-detected and left alone.
+* text=auto eol=lf
+
+# Unity serializes empty YAML fields with a trailing space ("userData: ", "m_Name: ",
+# "Standalone: "). Keep Unity's format: disable only the end-of-line whitespace check, and only
+# for Unity-serialized YAML. C#, .jslib, .asmdef, JSON and all non-Unity files keep full checks.
+ReflexLabUnity/**/*.meta        whitespace=-blank-at-eol
+ReflexLabUnity/**/*.unity       whitespace=-blank-at-eol
+ReflexLabUnity/**/*.asset       whitespace=-blank-at-eol
+ReflexLabUnity/**/*.prefab      whitespace=-blank-at-eol
+ReflexLabUnity/**/*.mat         whitespace=-blank-at-eol
+ReflexLabUnity/**/*.anim        whitespace=-blank-at-eol
+ReflexLabUnity/**/*.controller  whitespace=-blank-at-eol
+
+# Windows-only scripts keep CRLF.
+*.bat   text eol=crlf
+*.cmd   text eol=crlf
+*.ps1   text eol=crlf
+
+# Binary assets: never convert, never diff as text.
+*.png     binary
+*.jpg     binary
+*.jpeg    binary
+*.gif     binary
+*.ico     binary
+*.ttf     binary
+*.otf     binary
+*.woff    binary
+*.woff2   binary
+*.wav     binary
+*.mp3     binary
+*.ogg     binary
+*.pdf     binary
+*.zip     binary
+
+# Unity WebGL build output.
+*.wasm      binary
+*.data      binary
+*.unityweb  binary
+*.br        binary
+*.gz        binary
+
+# Keep the committed WebGL build out of GitHub language statistics.
+frontend/public/unity/** linguist-vendored
