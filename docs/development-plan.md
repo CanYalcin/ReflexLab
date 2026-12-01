@@ -12,7 +12,7 @@
 | M1 Walking skeleton and integration spike | 1–2 | ✅ Done (Part A `c312bcb`, Part B `32c95d6`; merged in PR #1) |
 | M2 Authentication | 3 | ✅ Done (`44b82bf`; merged in PR #2) |
 | M3 Unity game | 4–5 | ✅ Done (`174b347`; manual gameplay review passed; merged into `main` in PR #3 as merge commit `f39cb91`) |
-| M4 Sessions end to end | 6–7 | 🚧 Design agreed; documentation on `m4/end-to-end-sessions`; implementation awaiting approval ([plan](#m4-sessions-end-to-end-days-67)) |
+| M4 Sessions end to end | 6–7 | 🔍 Implemented on `m4/end-to-end-sessions` (design `320bf68`); awaiting review ([plan](#m4-sessions-end-to-end-days-67)) |
 | M5 Statistics and history | 8 | — |
 | M6 Hardening and polish | 9 | — |
 | M7 Deployment | 10+ | Blocked on the cost decision |
@@ -129,7 +129,7 @@ Every milestone ends with:
 
 ## M4: Sessions end to end (Days 6–7)
 
-**Status:** design agreed with the user (2026-12-01). Documentation is updated on branch `m4/end-to-end-sessions`. Implementation starts only after the user approves these documents.
+**Status:** design agreed with the user and committed (`320bf68`, 2026-12-01); implemented on branch `m4/end-to-end-sessions`, awaiting review. See **Delivered (M4)** at the end of this section.
 
 **Goal:** play as a guest or logged in, save the completed session permanently in PostgreSQL under the player's account, and see whether it was saved, through the real browser flow.
 
@@ -185,14 +185,16 @@ Recorded as D22 (play flow, pending submission and storage) and D23 (client auth
 - **Automatic retries:** on a network error, a 10-second request timeout, or any `5xx`, up to 3 retries after 1, 2 and 4 seconds. After that, the state `failed` is stored and the page shows *Could not save* with a manual **Retry**, which runs the same schedule again with the same UUID.
 - **No automatic retry:**
   - `401`: the user is now anonymous; the pending submission waits until its owner logs in again, then is resubmitted automatically with the same UUID;
-  - `409`, `422` or `403`: terminal; the state `rejected` and the status code are stored, and the pending submission is kept with a short explanation until the user discards it (or retries, for `403`). A new UUID is never generated.
+  - `409` or `422`: terminal; the state `rejected` and the status code are stored, and the pending submission is kept with a short explanation until the user discards it;
+  - `403`, or **any other unexpected status** (for example `400`, `404`, `413`, or a `2xx` other than `200`/`201`): not treated like a `5xx` and not retried automatically; the state `rejected` and the status code are stored, and the page shows an explanation (a generic one for unexpected statuses) with a manual **Retry** and **Discard**.
+  - A new UUID is never generated, and only the status code is stored, never the response body.
 - **Stored submission state.** Next to the UUID, payload and owner id, the pending submission keeps only enough state to restore the right screen after a reload without unnecessary requests. No server response body, error text or other sensitive data is stored.
 
   | Stored state | Meaning | After a page reload |
   |---|---|---|
   | `pending` | Not sent yet, waiting for login, or a request was in flight or waiting between retries, so its outcome is unknown | Sent automatically (one new round) once its owner is authenticated; without an owner, bound to the authenticated user first. Safe even if an earlier request was committed: the same UUID returns `200` |
   | `failed` | Automatic retries exhausted (network error, timeout or `5xx`) | *Could not save* with **Retry** and **Discard**. No request until the user presses Retry |
-  | `rejected` + status | Terminal `409`, `422` or `403` | The matching explanation; no automatic request. `409` (the id belongs to another account) and `422` (the server rejected the result as invalid): **Discard** only, because the same request would be rejected again. `403` (origin check, a server configuration problem): **Retry** and **Discard** |
+  | `rejected` + status | Any HTTP status other than `200`/`201`, `401` or `5xx` | The matching explanation; no automatic request. `409` (the id belongs to another account) and `422` (the server rejected the result as invalid): **Discard** only, because the same request would be rejected again. `403` (origin check, a server configuration problem) and unexpected statuses (generic message with the status code): **Retry** and **Discard** |
 - **Lost responses:** if the server saved the session but the client timed out, the retry gets `200` with the stored session, which counts as saved (D7). The backend handles two concurrent requests with the same id: the primary-key conflict is caught and the row re-read, returning `200` for the same user and `409` for another.
 
 **Logout, discard and account changes**
@@ -201,7 +203,8 @@ Recorded as D22 (play flow, pending submission and storage) and D23 (client auth
 - **Logout never deletes saved data.** It only calls `POST /api/auth/logout`, which clears the auth cookie. No session or reaction attempt is deleted, no `DELETE` request is sent, and nothing in PostgreSQL changes. Saved sessions stay with their original account and are available again after the next login (history in M5). The MVP has no endpoint that deletes sessions or users.
 - **On logout, the client:**
   - clears the summary of an already saved result from the in-memory play state, so another person using the same tab does not see it. This is a UI and privacy decision only: nothing is deleted and no request other than the logout is sent; the session stays in PostgreSQL under its account;
-  - keeps a pending submission in `sessionStorage`, bound to its owner if it has one. It still blocks a new game until it is resolved.
+  - keeps a pending submission in `sessionStorage` exactly as it was (UUID, payload, owner, state), bound to its owner if it has one. Unity is **not** reset: it stays in its completed state, which ignores input until `StartNewSession`, so no new result can replace the pending one until it is saved or discarded.
+- **`StartNewSession` never starts a game by itself.** It resets Unity to `Idle`, and only the player's own click, tap or Space starts the next session.
 - **On the next login:**
   - same account: the pending submission is resubmitted automatically with the same UUID;
   - different account: it is **never** submitted or claimed. The play page says it belongs to another account; the user can log out and back in as that account, or discard it;
@@ -248,14 +251,14 @@ Recorded as D22 (play flow, pending submission and storage) and D23 (client auth
   - the concurrent-insert path (an existing row: `200` for the same user, `409` for another);
   - `401` without a cookie, `403` without Origin;
   - logout leaves saved sessions untouched: save, log out, log in again, the rows are still there and a replay returns `200`;
-  - database constraints (`ck_outcome`, `ck_reaction_ms_presence`, `uq_attempt_index`, cascade from session to attempts) and the migration upgrade and downgrade;
+  - database constraints (`ck_reaction_attempts_outcome`, `ck_reaction_attempts_reaction_ms_presence`, `uq_reaction_attempts_session_id_attempt_index`, cascade from session to attempts) and the migration upgrade and downgrade;
   - the rounding helper at `.25` and `.75`.
 - **Frontend:**
   - auth store: `/me` returning `200`, `401`, `5xx` and a network error; one `/me` call under StrictMode; Retry from `unavailable`; `unavailable` is not `anonymous`; login, registration and logout transitions; a `401` on submit sets `anonymous`;
   - login and register pages: validation, `401`/`409`/`422`/network error display, redirect back with and without a previous location, default `/play`;
-  - submission (fake timers): automatic submission for an authenticated player; the retry schedule; the same UUID and body on every attempt; one request in flight; a timeout followed by `200` counts as saved; `409`/`422`/`403` are terminal; `401` waits for the owner and resubmits;
+  - submission (fake timers): automatic submission for an authenticated player; the retry schedule; the same UUID and body on every attempt; one request in flight; a timeout followed by `200` counts as saved; `409`/`422` are terminal; `403` and unexpected statuses are not retried automatically but can be retried manually; `401` waits for the owner and resubmits;
   - pending submission: written to `sessionStorage` with its owner id and state before the first request; **removed after `201` or `200`**; kept after failures and timeouts; restored after a reload only while unconfirmed; corrupt data dropped; the game is not mounted while a restored pending submission is unresolved; "Play again" and "Discard and play again"; no credentials or server response bodies in storage;
-  - restored state: `pending` is resubmitted with the same UUID; `failed` shows Retry and sends nothing until pressed; `rejected` shows its explanation and sends nothing (`409`/`422` Discard only, `403` Retry and Discard);
+  - restored state: `pending` is resubmitted with the same UUID; `failed` shows Retry and sends nothing until pressed; `rejected` shows its explanation and sends nothing (`409`/`422` Discard only, `403` and unexpected statuses Retry and Discard);
   - unresolved auth: nothing is submitted while `unknown` or `unavailable`; once `authenticated`, the unbound submission is bound, then sent; `anonymous` keeps it pending;
   - owner binding: a guest's pending submission is bound before its first request; logout keeps a pending submission, clears a saved summary from memory and sends no request other than `POST /api/auth/logout`; the same account resubmits; another account never submits; discard sends no request.
 - **Unity:** no changes; the existing 37 EditMode tests must still pass.
@@ -280,6 +283,16 @@ Recorded as D22 (play flow, pending submission and storage) and D23 (client auth
 4. **Frontend submission:** `api/sessions.ts`; the pending submission, retries, `sessionStorage` and owner binding in `game/playSession.ts`; the status line, buttons and game gating in `PlayPage`; their tests.
 5. **Validation:** every suite in the `CLAUDE.md` validation table, then the real-browser end-to-end check above.
 6. **Review gate:** a report, then stop. Nothing is committed or pushed without the user's approval.
+
+**Delivered (M4)**
+
+- Backend: migration `0003_sessions`; models `TestSession` and `ReactionAttempt` (constraint names follow the project's naming convention, as in architecture §7); strict `SessionCreate` and `SessionDetail` schemas; `app/stats.py` (half-up rounding, per-session summary); `POST /api/sessions` in `app/routers/sessions.py`. Replays and concurrent duplicates share one code path: the insert is always attempted and a primary-key conflict re-reads the stored row (`200` same owner, `409` otherwise).
+- Frontend: `api/auth.ts`, `api/sessions.ts` (10-second timeout in `api/client.ts`); `auth/authStore.ts` (`useAuth`, four states), `auth/credentials.ts`, `auth/redirect.ts`; `pages/AuthPages.tsx` (login, register), `components/AuthNav.tsx` (header); `game/pendingSubmission.ts` (the `sessionStorage` record); `game/playSession.ts` (pending submission, retries, owner binding, restore); `pages/PlayPage.tsx` (status line, buttons, game gating). No new dependencies; Unity unchanged.
+- Tests: backend 143 (87 before), frontend 186 in 13 files (58 before), Unity EditMode 37 (unchanged).
+- Refined during review: unexpected HTTP statuses (anything other than `200`/`201`, `401`, `403`, `409`, `422` and `5xx`) are no longer retried automatically like a `5xx`; they are stored as `rejected` with their status code and offer a manual Retry and Discard. Logout with an unresolved pending submission keeps it untouched and does not reset Unity (tests added for both).
+- Verified locally:
+  - live API: 8 concurrent `POST`s with one UUID gave one `201` and seven `200`s; another user got `409` each time; one session row with 5 attempts;
+  - real browser (headless Chromium, the M3 Development Build): all six end-to-end scenarios above, each confirmed in PostgreSQL. A guest's result was saved with the same UUID after registration; a logged-in result was saved automatically with no record left in `sessionStorage`; logout cleared the summary, sent only `POST /api/auth/logout` and left the rows untouched; after a reload the game stayed unmounted until the restored result was saved; an expired session (API restart) got `401` and the same UUID was saved after login; with the API stopped, 4 attempts then `failed`, a reload sent no request, another account never submitted the result, and its owner saved it with the same UUID.
 
 **🎯 Milestone: full local flow.** Register → play 5 attempts → session saved → visible in the database.
 

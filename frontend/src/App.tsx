@@ -1,13 +1,8 @@
 import { NavLink, Route, Routes } from 'react-router'
 
-import {
-  DashboardPage,
-  HistoryPage,
-  LoginPage,
-  NotFoundPage,
-  RegisterPage,
-  SessionDetailPage,
-} from './pages/placeholders'
+import { AuthNav } from './components/AuthNav'
+import { LoginPage, RegisterPage } from './pages/AuthPages'
+import { DashboardPage, HistoryPage, NotFoundPage, SessionDetailPage } from './pages/placeholders'
 import { PlayPage } from './pages/PlayPage'
 
 export function App() {
@@ -21,8 +16,8 @@ export function App() {
           </NavLink>
           <NavLink to="/play">Play</NavLink>
           <NavLink to="/history">History</NavLink>
-          <NavLink to="/login">Log in</NavLink>
         </nav>
+        <AuthNav />
       </header>
       <main>
         <Routes>

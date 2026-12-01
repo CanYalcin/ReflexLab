@@ -16,7 +16,7 @@ Read before working on a feature:
 | M1 Walking skeleton + Unity integration spike | ✅ Merged (PR #1) |
 | M2 Backend authentication | ✅ Merged (PR #2) |
 | M3 Reaction game (Unity + minimal React result view) | ✅ Merged (PR #3) |
-| **M4 Sessions end to end** | **In progress: design agreed, documentation on `m4/end-to-end-sessions`; implementation needs explicit approval** ([plan](docs/development-plan.md#m4-sessions-end-to-end-days-67)) |
+| **M4 Sessions end to end** | **Implemented on `m4/end-to-end-sessions`; awaiting review** ([plan](docs/development-plan.md#m4-sessions-end-to-end-days-67)) |
 | M5 Statistics and history, M6 Hardening, M7 Deployment | Planned (M7 blocked on the cost decision) |
 
 ## Essentials (details in the linked docs)
@@ -48,8 +48,9 @@ Read before working on a feature:
 ## Repository layout
 
 ```text
-backend/          FastAPI app (app/), Alembic migrations (alembic/versions 0001, 0002), pytest (tests/)
-frontend/         React + TypeScript + Vite; src/game/ holds the Unity host, loader, bridge and play state;
+backend/          FastAPI app (app/), Alembic migrations (alembic/versions 0001–0003), pytest (tests/)
+frontend/         React + TypeScript + Vite; src/game/ holds the Unity host, loader, bridge, play state and
+                  pending submission; src/auth/ the auth store; src/api/ the fetch wrapper and endpoints;
                   Unity build is served from public/unity/Build/ (git-ignored)
 ReflexLabUnity/   Unity project: Assets/_Project/{Scripts/Core, Scripts/Runtime, Scripts/Tests/EditMode,
                   Scenes/Game.unity, Plugins/WebGL}; Assets/TextMesh Pro/ (vendor resources)
@@ -108,7 +109,7 @@ npm run build
 
 ### Manual play test
 
-`docker compose up -d --build`, then `cd frontend && npm run dev`, then open **http://localhost:5173/play**. The first load of the ~87 MB Development Build takes a few seconds, followed by the Unity splash screen (input is ignored until it finishes).
+`docker compose up -d --build` (the api service runs `alembic upgrade head` first), then `cd frontend && npm run dev`, then open **http://localhost:5173/play**. The first load of the ~87 MB Development Build takes a few seconds, followed by the Unity splash screen (input is ignored until it finishes).
 
 ### Local gotchas (Windows)
 
@@ -123,10 +124,10 @@ npm run build
 
 ## Validation (run all before asking to commit a milestone)
 
-| Suite | Command | Expected (after M3) |
+| Suite | Command | Expected (after M4) |
 |---|---|---|
-| Backend | `cd backend && uv run ruff check . && uv run ruff format --check . && uv run pytest` | ruff clean, **87 passed** |
-| Frontend | `cd frontend && npm run lint && npm run typecheck && npm test && npm run build` | clean, **58 passed** (7 files) |
+| Backend | `cd backend && uv run ruff check . && uv run ruff format --check . && uv run pytest` | ruff clean, **143 passed** |
+| Frontend | `cd frontend && npm run lint && npm run typecheck && npm test && npm run build` | clean, **186 passed** (13 files) |
 | Unity | `unity command test run --mode EditMode ...` (Editor open) | **37 passed** (ReactionTest 32, serializer 5) |
 | WebGL | Development Build of `Assets/_Project/Scenes/Game.unity` | succeeds with 0 warnings |
 | Git | `git diff --cached --check` after staging | clean |
