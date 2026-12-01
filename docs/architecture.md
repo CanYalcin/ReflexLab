@@ -1,0 +1,336 @@
+# Reflex Lab: Architecture
+
+Status: **approved** (2026-12-01). Changes to decisions in this document need explicit agreement and a decision-log entry (section 12).
+
+## 1. Purpose and scope
+
+Reflex Lab is a minimal browser-based reaction time test. It is a portfolio project. The goal is a small application that is still built end to end like professional software.
+
+**MVP features**
+
+- Register, log in, log out.
+- Play a reaction test session of 5 attempts.
+- See aggregate statistics (best, average, median, outcome counts, recent trend).
+- Browse previous sessions and view the attempts of one session.
+
+**Non-goals for the MVP:** password reset, email verification, social login, leaderboards, multiplayer, admin tools, settings, internationalisation, mobile apps, anti-cheat beyond input validation.
+
+## 2. System overview
+
+```text
+                 Browser — single origin (https://reflexlab.<domain> / http://localhost:5173)
+ ┌─────────────────────────────────────────────────────────────────────────┐
+ │  React app (Vite, TypeScript)                                           │
+ │   ├─ pages: login, register, play, dashboard, history, session detail   │
+ │   ├─ api client ── fetch /api/* (HttpOnly cookie) ──────────────────────┼──► FastAPI ──► PostgreSQL
+ │   └─ <UnityGame> ◄── "reflexlab" CustomEvents on canvas ── Unity WebGL  │
+ │          └──────── SendMessage("GameBridge", ...) ──────►               │
+ └─────────────────────────────────────────────────────────────────────────┘
+```
+
+| Component | Responsibility | Explicitly not responsible for |
+|---|---|---|
+| Unity WebGL game | Game rules, stimulus, timing measurement, per-attempt feedback; emits session results | Auth, tokens, URLs, HTTP, persistence |
+| React app | Routing, auth UI, hosting the Unity instance, validating bridge payloads, calling the API, dashboards | Game timing |
+| FastAPI | Auth, validation, persistence, statistics queries | Rendering, game logic |
+| PostgreSQL | Users, sessions, attempts | — |
+
+**Single origin.** In development, Vite proxies `/api` to the backend. In production, Caddy serves the static frontend and proxies `/api`. This means:
+
+- No CORS configuration.
+- The auth cookie works without cross-site settings.
+- Unity never needs a URL.
+
+## 3. Unity game (ReflexLabUnity)
+
+- Unity 6.3 LTS (`6000.3.11f1`), Built-in render pipeline, 2D feature set, new Input System only, Force Text serialization.
+- Visuals: one full-screen coloured area plus TextMeshPro text. No sprites, models or external assets.
+- Target platform: Web (WebGL). The React app loads the build; Unity's HTML template is not used.
+
+### Planned structure
+
+```text
+Assets/_Project/
+  Scenes/Game.unity
+  Scripts/Runtime/              ReflexLab.Runtime.asmdef
+    ReactionTest.cs             pure C# state machine (no UnityEngine dependency beyond Mathf)
+    AttemptResult.cs            outcome + reactionMs + delayMs
+    IClock.cs                   injected time source (test seam)
+    SessionResultSerializer.cs  hand-written JSON (JsonUtility cannot emit null for ints)
+    GameController.cs           MonoBehaviour: input, rendering, drives ReactionTest
+    GameBridge.cs               MonoBehaviour on GameObject "GameBridge"; receives SendMessage
+    IGameEventSink.cs           WebGLEventSink (jslib) / EditorEventSink (Debug.Log)
+  Scripts/Tests/EditMode/       ReflexLab.Tests.EditMode.asmdef
+  Plugins/WebGL/ReflexBridge.jslib
+```
+
+The state machine is plain C# with an injected clock and random source. All game rules are covered by fast EditMode tests, without Play Mode or a browser.
+
+### Package policy
+
+- **Unity MCP status:** verified working on 2026-12-01. Console reads and package queries succeed.
+- **Packages:** none are removed or changed without approval. `com.unity.ai.assistant` and anything MCP-related are kept.
+- **Removal process:** a dependency audit (Milestone 1) produces a list of candidate packages with evidence. Only packages confirmed unnecessary are removed, after review.
+
+## 4. Unity ↔ React integration
+
+The exact message contract is in [api-contract.md §6](api-contract.md#6-unity--react-bridge-contract). The design principles:
+
+1. **One-way data flow for results.** Unity → React through a `.jslib` function that dispatches a `CustomEvent("reflexlab")` on the Unity canvas (`Module.canvas`).
+   - The event is scoped to the instance's own element, not `window`.
+   - The payload is a versioned JSON string.
+2. **Minimal control channel.** React → Unity is a single message: `SendMessage("GameBridge", "StartNewSession")`.
+3. **Handshake.** React attaches its canvas listener *before* calling `createUnityInstance`. Unity emits `ready` once the scene can accept input, so no early event is lost.
+4. **Editor parity.** In the Editor, `EditorEventSink` logs the same JSON to the console. jslib calls are compiled only under `UNITY_WEBGL && !UNITY_EDITOR`.
+5. **Own loader wrapper, no `react-unity-webgl`.** The loader is about 100 lines:
+   - inject `*.loader.js`;
+   - call `createUnityInstance`;
+   - await `instance.Quit()` on unmount;
+   - guard against React StrictMode double-mounting with a ref.
+
+   This avoids a dependency and any wait on third-party Unity 6 support.
+6. **Keyboard capture.** Set `WebGLInput.captureAllKeyboardInput = false`, so Unity takes keystrokes only when its canvas has focus and never breaks React inputs. The canvas gets `tabIndex` and focus on pointer down.
+7. **Lifecycle.** At most one Unity instance per page. The game lives on the `/play` route only. The browser cannot fully release WebGL memory, so the instance is not recreated on every render.
+
+### Build and placement
+
+- **Integration work:** Development Builds only. Compression settings are left unchanged; production compression and server headers are decided before deployment.
+  - **Known risk:** the project is configured for Brotli without decompression fallback. If the development build is Brotli-compressed, the Vite dev server will not serve it with `Content-Encoding: br`.
+  - The spike will show whether this happens. Options are then proposed for approval (for example, a small Vite middleware that sets the header). Settings are not changed silently.
+- **Location:** only the `Build/` folder of the output is copied to `frontend/public/unity/Build/`. Build names are stable (`webGLNameFilesAsHashes: 0`).
+- **Git:** `Build/` stays git-ignored. A production build may be committed at deployment time, if its size is reasonable and the user approves; `.gitignore` then gets `!frontend/public/unity/Build/`.
+  - CI does not build Unity: licence activation in CI (GameCI) costs more effort than it saves for a game that rarely changes.
+
+## 5. Game rules and timing
+
+| Rule | Value |
+|---|---|
+| Attempts per session | exactly 5 |
+| Random delay before signal | uniform integer in [1000, 3500] ms |
+| Input before the signal | `false_start` |
+| Measured reaction < 100 ms | `false_start` (anticipation) |
+| No input within 2000 ms after signal | `timeout` |
+| Otherwise | `valid`, `reactionMs` in [100, 1999] |
+| After every outcome | short feedback (~1.2 s), then the next attempt starts automatically |
+
+**Every attempt** ends in exactly one outcome, and every outcome counts towards the 5 attempts. `reactionMs` is set only for `valid`; it is `null` for `false_start` and `timeout`.
+
+**State machine:** `Idle → Waiting(delay) → Signal → Feedback → (next attempt | Completed)`.
+
+- `Idle` waits for a click, tap or Space to start the session.
+- `Completed` ignores input until React sends `StartNewSession`.
+- Input during `Feedback` is ignored, so a late click cannot leak into the next attempt.
+
+**Focus loss.** If the tab or window loses focus during `Waiting` or `Signal`, the current attempt is discarded and restarted with a new delay. Browsers throttle hidden tabs, so the measurement would be meaningless. Nothing is recorded for the discarded attempt.
+
+**Measurement**
+
+- Signal time: taken from `Time.realtimeSinceStartupAsDouble` in the frame that makes the signal visible.
+- Input time: taken from the Input System event (`InputAction.CallbackContext.time`). It uses the same timebase.
+- `reactionMs = floor((inputTime − signalTime) × 1000)`. Truncation keeps every valid value below 2000.
+
+**Known limitations, shown to the user as a short disclaimer**
+
+- **Frame quantisation.** This is a property of the method, not a measured latency. The signal can only become visible on a frame boundary, so the recorded signal time can differ from the moment the user sees it by up to one frame interval. That interval depends on the display's refresh rate.
+- **System latency.** Measured values include latency outside the game's control:
+  - display refresh rate and display processing;
+  - browser frame scheduling and event dispatch;
+  - operating system input handling;
+  - input device latency (mouse, keyboard, touchscreen).
+
+  No specific latency range is claimed, because none has been measured for this project.
+
+Results are best read as relative values. Comparisons within one user's history on the same device and browser are more meaningful than comparisons across devices or users. Absolute values are not lab-grade.
+
+> The input timestamp accuracy on WebGL is verified in the Milestone 1 spike before the game is built on it.
+
+## 6. Authentication and security
+
+| Aspect | Decision |
+|---|---|
+| Password hashing | Argon2id via `pwdlib[argon2]` (passlib is unmaintained) |
+| Token | JWT, HS256, via `PyJWT`. Claims: `sub` (user id), `iat`, `exp` = 24 h |
+| Transport | Cookie `reflexlab_token`: `HttpOnly; SameSite=Strict; Path=/api; Max-Age=86400`. `Secure` when `COOKIE_SECURE=true` (production); disabled for local HTTP development |
+| CSRF defence | SameSite=Strict, plus **Origin validation** on every state-changing request (below) |
+| Email | Trimmed and lowercased before storage; unique constraint |
+| Passwords | 8–128 characters; no other complexity rules in the MVP |
+
+### Origin validation
+
+- **Applies to:** every `POST`, `PUT`, `PATCH` and `DELETE` under `/api`, including login and register (protects against login CSRF).
+- **Rule:** the `Origin` header must match an entry in `ALLOWED_ORIGINS` exactly.
+  - Production: `https://reflexlab.<domain>`.
+  - Development: `http://localhost:5173`. The Vite proxy forwards `Origin` unchanged.
+- **Failure:** a missing or mismatched `Origin` returns `403`. Non-browser clients (curl, tests) must send the header explicitly.
+- **Why both SameSite and Origin checks:** SameSite works per *site* (the registrable domain), not per origin. The app runs on a subdomain of the portfolio domain, so any other subdomain counts as "same-site", and a compromised sibling could send cookie-bearing requests. Checking the exact origin closes that gap.
+
+### Known limitations, accepted for the MVP
+
+- **Logout cannot revoke a token.** The JWT is stateless; logout clears the cookie in the browser, but a token copied before logout stays valid until `exp` (≤ 24 h). The HttpOnly cookie makes copying it hard (no JS access).
+  - Post-MVP fix: a `token_version` column on `users`, checked on each request and incremented on logout or password change.
+- **No refresh tokens.** Users log in again after 24 h.
+- **No login rate limiting or account lockout.** Post-MVP: rate limiting at Caddy or in the app.
+- **Results are client-reported.** A modified client can submit fabricated results. The server enforces structural and range validity only.
+
+## 7. Data model
+
+```sql
+CREATE TABLE users (
+  id            uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  email         text NOT NULL UNIQUE,          -- stored normalised (trimmed, lowercased)
+  password_hash text NOT NULL,
+  created_at    timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE test_sessions (
+  id             uuid PRIMARY KEY,             -- generated by the client: idempotency key
+  user_id        uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  schema_version smallint NOT NULL,
+  created_at     timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX ix_test_sessions_user_created ON test_sessions (user_id, created_at DESC);
+
+CREATE TABLE reaction_attempts (
+  id            bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  session_id    uuid NOT NULL REFERENCES test_sessions(id) ON DELETE CASCADE,
+  attempt_index smallint NOT NULL,
+  outcome       text NOT NULL,
+  reaction_ms   integer,
+  delay_ms      integer NOT NULL,
+  CONSTRAINT uq_attempt_index UNIQUE (session_id, attempt_index),
+  CONSTRAINT ck_outcome CHECK (outcome IN ('valid', 'false_start', 'timeout')),
+  CONSTRAINT ck_reaction_ms_presence CHECK ((outcome = 'valid') = (reaction_ms IS NOT NULL))
+);
+```
+
+**Design notes**
+
+- **`text` + CHECK instead of a native Postgres ENUM.** Native enums are awkward to change through Alembic. A CHECK constraint is a one-line migration.
+- **Where rules are enforced**
+  - The database holds structural invariants only: valid outcome values, and `reaction_ms` present exactly when the outcome is `valid`.
+  - Rule-dependent ranges (100–1999 ms, 1000–3500 ms, exactly 5 attempts) live in API validation and are tied to `schema_version`. Changing a game rule then needs no migration of historical data.
+- **No stored aggregates.** Per-session best and average, and overall stats, are computed in SQL at read time (`min`, `avg`, `percentile_cont`). This is trivial at this scale and can never go stale.
+- **Integer milliseconds.** Measurements are frame-quantised, so fractional milliseconds would be false precision.
+- **Timestamps** are `timestamptz` in UTC. The frontend formats them in the browser's timezone.
+
+## 8. Backend (planned structure)
+
+```text
+backend/
+  pyproject.toml  uv.lock  Dockerfile (python:3.13-slim)  alembic.ini
+                  # Python 3.13 is pinned by the repo-root .python-version (uv resolves it upward)
+  alembic/versions/
+  app/
+    main.py       app factory, routers, origin-check middleware
+    config.py     pydantic-settings
+    db.py         engine, session dependency
+    models.py     SQLAlchemy models
+    schemas.py    Pydantic models (camelCase aliases on the wire)
+    security.py   hashing, JWT, cookie helpers, current_user dependency
+    routers/      health.py auth.py sessions.py stats.py
+    stats.py      aggregation queries
+  tests/
+```
+
+**Implementation**
+
+- Synchronous SQLAlchemy 2.0 with `psycopg` 3. FastAPI runs sync endpoints in a thread pool; async adds complexity and gains nothing at this scale.
+- No repository or service layers beyond `stats.py`. Routers use the session directly.
+
+**Dependencies**
+
+- Runtime: `fastapi[standard]`, `sqlalchemy`, `psycopg[binary]`, `alembic`, `pydantic-settings`, `pyjwt`, `pwdlib[argon2]`.
+- Dev: `pytest`, `ruff`.
+
+**Configuration** (environment variables): `DATABASE_URL`, `JWT_SECRET`, `JWT_TTL_SECONDS` (86400), `COOKIE_SECURE`, `ALLOWED_ORIGINS`.
+
+## 9. Frontend (planned structure)
+
+```text
+frontend/src/
+  main.tsx  App.tsx (routes)
+  api/       client.ts (fetch wrapper, error mapping), types.ts
+  auth/      AuthContext.tsx, RequireAuth.tsx
+  game/      UnityGame.tsx, unityLoader.ts, bridge.ts (event types, payload validation, mapping)
+  pages/     Login, Register, Play, Dashboard, History, SessionDetail
+  components/
+frontend/public/unity/Build/   Unity WebGL output (git-ignored until approved)
+```
+
+- **Routes:** `/login`, `/register`, `/` (dashboard), `/play`, `/history`, `/history/:id`.
+- **Dependencies:**
+  - Runtime: `react`, `react-dom`, `react-router`.
+  - Dev: `vite`, `typescript`, `vitest`, `@testing-library/react`, `eslint`.
+  - No chart, form, state or data-fetching libraries. The trend chart is a small hand-written SVG.
+
+## 10. Local development
+
+| Service | How it runs |
+|---|---|
+| PostgreSQL 17 | `docker compose up -d db`. Bound to `127.0.0.1:5432`. Databases: `reflexlab` (dev) and `reflexlab_test` (tests) |
+| FastAPI | Compose service `api` (added in Milestone 1), or `uv run` on the host for debugging |
+| Vite dev server | On the host (`npm run dev`, port 5173). Proxies `/api` → `localhost:8000` |
+| Unity | Editor; Development Builds copied into `frontend/public/unity/Build/` |
+
+## 11. Deployment (deferred: nothing is created until the app works locally)
+
+**Target architecture (approved)**
+
+```text
+reflexlab.<portfolio-domain>  ──A record──►  EC2 (Elastic IP)
+                                              └─ docker compose
+                                                  ├─ caddy  (Let's Encrypt TLS, static frontend, /api → api)
+                                                  └─ api    (FastAPI image)
+                                              ──► RDS PostgreSQL (private)
+```
+
+**Pipeline**
+
+- **CI/CD:** GitHub Actions builds the images and pushes them to **GHCR**, the preferred registry (D16).
+  - GHCR is used only while GitHub's free usage policy for GitHub Packages fits the zero-cost constraint. The policy is re-checked before M7.
+  - If pricing or policy changes, work stops for the user's decision. There is no automatic fallback to ECR or any other potentially paid service.
+- **Deploy:** AWS SSM Run Command, authenticated through GitHub OIDC. No SSH keys and no long-lived AWS keys.
+- **Migrations:** run as a one-off step before the new containers start: `docker compose run --rm api alembic upgrade head`.
+
+**DNS:** an `A` record for the subdomain at the portfolio domain's existing DNS provider. No Route 53 hosted zone, which costs $0.50/month. Caddy gets TLS certificates from Let's Encrypt for free.
+
+**Cost policy: the user decides any spend**
+
+- Nothing is purchased or created without explicit approval.
+- An AWS Budgets alert is set at $1 before any resource is created.
+- Free-tier eligibility depends on the AWS account's creation date:
+  - **Accounts opened from 15 July 2025:** credit-based Free plan, up to $200 in credits, ending after 6 months or when the credits run out.
+  - **Older accounts:** the legacy 12-month allowances, which may already have expired.
+- The fallback that lowers cost is Postgres in a container on the same EC2 instance instead of RDS. It trades managed backups for roughly half the monthly cost. It is decided at deployment time.
+
+## 12. Decision log
+
+| # | Decision | Alternatives considered | Rationale |
+|---|---|---|---|
+| D1 | Single origin (proxy in dev, Caddy in prod) | Separate API domain with CORS | No CORS, simple cookie auth, Unity needs no URL |
+| D2 | Unity emits results; React owns API calls | Unity calls the API with a token | Unity stays free of auth and secrets; one HTTP client; testable boundary |
+| D3 | Canvas-scoped CustomEvent bridge, own loader | `react-unity-webgl` | No dependency; full lifecycle control; Unity 6 compatibility in our hands |
+| D4 | HttpOnly SameSite=Strict JWT cookie + Origin check | Bearer token in `localStorage` | Not readable by XSS; Origin check covers same-site sibling subdomains |
+| D5 | Stateless 24 h JWT, no refresh tokens | Server-side sessions; refresh tokens | Smallest correct MVP; revocation limitation documented |
+| D6 | Sync SQLAlchemy + psycopg 3 | Async SQLAlchemy + asyncpg | Simpler code, tests and migrations; no throughput need |
+| D7 | Client-generated session UUID as idempotency key | Server ids + duplicates on retry | Safe retries, StrictMode-safe; one column |
+| D8 | `text` + CHECK for outcome | Native ENUM | Easier Alembic migrations |
+| D9 | Rule ranges validated in the API (versioned), structure in the DB | Everything in the DB | Game rules can evolve without migrating history |
+| D10 | camelCase JSON on the wire | snake_case on the wire | Natural for TS and the Unity payload; one alias generator in Pydantic |
+| D11 | Unity build not built in CI; prod build committed after approval | GameCI | Licence setup and 10–20 min builds outweigh the benefit |
+| D12 | Dev builds for integration; compression unchanged for now | Change compression now | User decision: compression and headers decided at deployment |
+| D13 | Python 3.13 pinned via uv | System Python 3.15 | Library wheel availability; local/Docker parity |
+| D14 | EC2 + Compose + Caddy + RDS | ECS/Fargate, CloudFront + S3 | Least infrastructure for a single-developer MVP |
+| D15 | Every outcome counts toward exactly 5 attempts | Repeat attempts after false starts | User decision; simpler and predictable session length |
+| D16 | GHCR is the preferred container registry | Amazon ECR, other registries | Preferred only while GitHub's free usage policy for GitHub Packages fits the zero-cost constraint; re-verified before M7. If pricing or policy changes: **stop and ask the user** before switching. Never switch automatically to ECR or any other potentially paid service. |
+
+## 13. Open items
+
+| Item | Resolve by |
+|---|---|
+| WebGL input timestamp accuracy | Milestone 1 spike |
+| Development build compression vs. Vite dev server | Milestone 1 spike |
+| Unity package audit (removal candidates with evidence) | Milestone 1, approval required before any removal |
+| AWS account eligibility and acceptable monthly cost; RDS vs. Postgres container | Before Milestone 7 |
+| Production compression format and Caddy headers | Milestone 7 |
+| Is the GitHub repository public? (affects free GHCR and Actions quotas) | Before Milestone 1 CI work |

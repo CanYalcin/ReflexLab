@@ -1,0 +1,28 @@
+# Local development services.
+# The API service is added in Milestone 1, together with the backend skeleton.
+# The frontend (Vite) runs directly on the host for reliable file watching on Windows.
+name: reflexlab
+
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-reflexlab}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-reflexlab}
+      POSTGRES_DB: ${POSTGRES_DB:-reflexlab}
+    ports:
+      # Bound to loopback only: not reachable from the LAN.
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      # Runs only when the volume is first initialised. Creates reflexlab_test.
+      - ./infrastructure/postgres/init-test-db.sql:/docker-entrypoint-initdb.d/10-init-test-db.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+volumes:
+  pgdata:

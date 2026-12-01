@@ -1,0 +1,67 @@
+# Reflex Lab
+
+Minimal browser-based reaction time test. A Unity WebGL game is embedded in a React app, backed by a FastAPI REST API and PostgreSQL. Portfolio project, single developer, 1–2 week MVP.
+
+Read before working on a feature:
+
+- [docs/architecture.md](docs/architecture.md): decisions, component boundaries, security model, data model.
+- [docs/api-contract.md](docs/api-contract.md): REST endpoints and the Unity ↔ React bridge contract.
+- [docs/development-plan.md](docs/development-plan.md): milestones, scope, current status.
+
+## Repository layout
+
+```text
+backend/          FastAPI app, SQLAlchemy models, Alembic migrations, pytest
+frontend/         React + TypeScript + Vite; Unity build is served from public/unity/Build/
+ReflexLabUnity/   Unity 6.3 LTS project (2D, Built-in RP), WebGL target
+infrastructure/   Local Postgres init script; later the production compose file and Caddyfile
+docs/             Architecture, API contract, development plan
+docker-compose.yml  Local development services
+```
+
+## Commands
+
+Commands are added here as each component lands. Only listed commands are known to work.
+
+```bash
+cp .env.example .env              # optional: compose has working defaults
+docker compose up -d db           # Postgres 17 on 127.0.0.1:5432 (dbs: reflexlab, reflexlab_test)
+docker compose ps                 # db should report "healthy"
+docker compose down               # stop; data persists in the pgdata volume
+docker compose down -v            # stop and DELETE local data (re-runs init script next start)
+```
+
+## Working agreement
+
+- The user is a senior developer. Don't explain basic concepts unless asked.
+- For any significant feature: inspect the existing code, explain the approach, list affected components, implement, run the relevant tests, summarize.
+- Do not modify unrelated files. Do not add a dependency without stating why it is needed.
+- Stay within the MVP scope in the development plan. Challenge unnecessary complexity.
+- Commit only when asked. Use conventional commit messages.
+
+## Hard constraints
+
+- **Zero cost.** Never purchase anything or create billable cloud resources. Any AWS or other external resource requires the user's explicit approval first. Deployment work is deferred until the app works fully locally.
+  - If a free service's pricing or usage policy changes (for example GHCR, the preferred container registry, see D16 in the architecture doc), stop and ask.
+  - Never switch automatically to ECR or any other potentially paid alternative.
+- **Unity packages.** Do not remove or modify packages, especially `com.unity.ai.assistant` and anything MCP-related, without explicit approval. Removals happen only after a dependency audit confirms a package is unnecessary.
+- **Unity WebGL settings.** Do not change compression settings. Use Development Builds for integration work until production compression is decided.
+- **Never commit** Unity `Library/`, `Temp/`, `Obj/`, `Logs/` or `UserSettings/`. The WebGL `Build/` output stays git-ignored until the user approves committing a production build.
+- **Unity is a pure game client.** It never handles auth, tokens, URLs, API calls or persistence. It emits results to React through the bridge.
+- No microservices, Kubernetes, NoSQL, external graphics, 3D models or paid assets. Unity visuals are 2D shapes and text only.
+
+## Conventions
+
+- **Python:** 3.13, pinned with uv. Sync SQLAlchemy 2.0 with psycopg 3. Every schema change goes through an Alembic migration; never `create_all`.
+- **API wire format:** camelCase JSON, produced by a Pydantic alias generator. Python code stays snake_case.
+- **TypeScript:** strict mode. Plain `fetch` wrapper, no data-fetching or form libraries.
+- **C#:** game rules live in plain C# classes with an injected clock. MonoBehaviours stay thin. Browser-only code is guarded with `#if UNITY_WEBGL && !UNITY_EDITOR`.
+- **Tests:**
+  - Backend: pytest against real Postgres (`reflexlab_test`), each test rolled back.
+  - Frontend: Vitest.
+  - Unity: Unity Test Framework, EditMode.
+- **Line endings:** LF everywhere, enforced by `.gitattributes`. Windows scripts (`.bat`, `.cmd`, `.ps1`) use CRLF.
+
+## Unity MCP
+
+The `unity-mcp` tools are available while the Unity Editor is open. Use them for editor inspection, scene and asset work, and console checks. Read the console after any Unity change.
