@@ -45,7 +45,8 @@ export type SaveStatus =
 export type PlayState =
   | { status: 'playing' }
   | { status: 'invalid'; error: string }
-  | { status: 'completed'; result: SessionResult; save: SaveStatus; restored: boolean }
+  /** `id` is the session's client UUID (its id in PostgreSQL once saved). */
+  | { status: 'completed'; id: string; result: SessionResult; save: SaveStatus; restored: boolean }
 
 type Phase = StoredState | { state: 'saved' }
 
@@ -106,7 +107,13 @@ export function createPlaySessionStore(deps: PlaySessionDeps) {
 
   function publish() {
     snapshot = entry
-      ? { status: 'completed', result: entry.result, save: computeSave(entry), restored: entry.restored }
+      ? {
+          status: 'completed',
+          id: entry.id,
+          result: entry.result,
+          save: computeSave(entry),
+          restored: entry.restored,
+        }
       : invalidError !== null
         ? { status: 'invalid', error: invalidError }
         : { status: 'playing' }

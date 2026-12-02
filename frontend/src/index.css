@@ -51,10 +51,6 @@ main {
   padding: 1.5rem;
 }
 
-.health {
-  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
-}
-
 .unity-game {
   position: relative;
   width: 100%;
@@ -90,19 +86,6 @@ main {
 .session-result {
   max-width: 960px;
   margin-top: 1.5rem;
-}
-
-.session-result table {
-  border-collapse: collapse;
-  width: 100%;
-  max-width: 32rem;
-}
-
-.session-result th,
-.session-result td {
-  text-align: left;
-  padding: 0.35rem 0.75rem;
-  border-bottom: 1px solid color-mix(in srgb, currentColor 15%, transparent);
 }
 
 .session-note {
@@ -195,4 +178,136 @@ main {
 .save-serverUnavailable {
   color: #dc2626;
   opacity: 1;
+}
+
+.save-link {
+  margin-left: 0.25rem;
+  font-size: 0.9rem;
+  color: inherit;
+  opacity: 0.85;
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.status-message {
+  opacity: 0.85;
+}
+
+.status-error p {
+  color: #dc2626;
+}
+
+.button-link {
+  display: inline-block;
+  padding: 0.35rem 0.9rem;
+  border: 1px solid color-mix(in srgb, currentColor 35%, transparent);
+  border-radius: 4px;
+  color: inherit;
+  text-decoration: none;
+}
+
+.button-link.primary {
+  background: #16a34a;
+  border-color: #16a34a;
+  color: #ffffff;
+  font-weight: 600;
+}
+
+.button-link.disabled {
+  opacity: 0.4;
+}
+
+.data-table {
+  border-collapse: collapse;
+  width: 100%;
+  max-width: 48rem;
+}
+
+.data-table th,
+.data-table td,
+.attempts-table th,
+.attempts-table td {
+  text-align: left;
+  padding: 0.35rem 0.75rem;
+  border-bottom: 1px solid color-mix(in srgb, currentColor 15%, transparent);
+}
+
+.attempts-table {
+  border-collapse: collapse;
+  width: 100%;
+  max-width: 32rem;
+}
+
+.pagination {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  margin-top: 1rem;
+}
+
+.stat-tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(8rem, 1fr));
+  gap: 0.75rem;
+  max-width: 48rem;
+  margin: 0 0 1rem;
+}
+
+.stat-tile {
+  padding: 0.75rem 1rem;
+  border: 1px solid color-mix(in srgb, currentColor 15%, transparent);
+  border-radius: 6px;
+}
+
+.stat-tile dt {
+  font-size: 0.85rem;
+  opacity: 0.7;
+}
+
+.stat-tile dd {
+  margin: 0.25rem 0 0;
+  font-size: 1.4rem;
+  font-weight: 600;
+}
+
+.outcome-counts {
+  opacity: 0.8;
+}
+
+.trend-chart {
+  max-width: 48rem;
+  margin: 0;
+}
+
+.trend-chart-svg {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.trend-line {
+  stroke: #16a34a;
+  stroke-width: 2.5;
+}
+
+.trend-point {
+  fill: #16a34a;
+}
+
+.trend-label {
+  fill: currentColor;
+  font-size: 12px;
+  opacity: 0.7;
+}
+
+.trend-caption {
+  font-size: 0.85rem;
+  opacity: 0.7;
 }

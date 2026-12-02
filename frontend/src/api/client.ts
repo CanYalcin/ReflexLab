@@ -46,20 +46,29 @@ export async function apiRequest(
     headers.set('Content-Type', 'application/json')
   }
 
+  // With a timeout, one controller aborts on either the timeout or the caller's own signal
+  // (for example a component unmounting).
+  const callerSignal = requestInit.signal ?? undefined
   const controller = timeoutMs === undefined ? null : new AbortController()
   const timer = controller
     ? setTimeout(() => controller.abort(new DOMException('Request timed out', 'TimeoutError')), timeoutMs)
     : undefined
+  const forwardAbort = () => controller?.abort(callerSignal?.reason)
+  if (controller && callerSignal) {
+    if (callerSignal.aborted) forwardAbort()
+    else callerSignal.addEventListener('abort', forwardAbort, { once: true })
+  }
   try {
     const response = await fetch(`/api${path}`, {
       ...requestInit,
       headers,
       credentials: 'same-origin',
-      signal: controller?.signal ?? requestInit.signal,
+      signal: controller?.signal ?? callerSignal,
     })
     const body: unknown = response.status === 204 ? null : await response.json().catch(() => null)
     return { status: response.status, ok: response.ok, body }
   } finally {
     clearTimeout(timer)
+    callerSignal?.removeEventListener('abort', forwardAbort)
   }
 }

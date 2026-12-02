@@ -117,9 +117,8 @@ class AttemptOut(ApiModel):
     delay_ms: int
 
 
-class SessionDetail(ApiModel):
-    """`SessionSummary & { schemaVersion, attempts }` from the contract. Summary values are
-    computed from the stored attempts at read time."""
+class SessionSummary(ApiModel):
+    """`SessionSummary` from the contract. Computed from the stored attempts at read time."""
 
     id: uuid.UUID
     created_at: datetime
@@ -128,5 +127,42 @@ class SessionDetail(ApiModel):
     timeout_count: int
     best_ms: int | None
     average_ms: float | None
+
+
+class SessionDetail(SessionSummary):
+    """`SessionSummary & { schemaVersion, attempts }` from the contract."""
+
     schema_version: int
     attempts: list[AttemptOut]
+
+
+class SessionPage(ApiModel):
+    """One page of the caller's history, newest first (`GET /api/sessions`)."""
+
+    items: list[SessionSummary]
+    total: int
+    limit: int
+    offset: int
+
+
+# ---- Statistics (M5) --------------------------------------------------------------------------
+
+
+class RecentSession(ApiModel):
+    id: uuid.UUID
+    created_at: datetime
+    average_ms: float | None
+
+
+class Stats(ApiModel):
+    """`GET /api/stats/me`: aggregates over the caller's sessions only (contract §4)."""
+
+    session_count: int
+    attempt_count: int
+    valid_count: int
+    false_start_count: int
+    timeout_count: int
+    best_ms: int | None
+    average_ms: float | None
+    median_ms: float | None
+    recent_sessions: list[RecentSession]

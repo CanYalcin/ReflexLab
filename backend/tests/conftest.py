@@ -1,17 +1,20 @@
 import os
+import uuid
 from collections.abc import Iterator
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
 from alembic import command
 from alembic.config import Config
 from fastapi.testclient import TestClient
-from sqlalchemy import Engine, create_engine
+from sqlalchemy import Engine, create_engine, select
 from sqlalchemy.orm import Session
 
 from app.config import Settings
 from app.db import get_db
 from app.main import create_app
+from app.models import ReactionAttempt, TestSession, User
 
 BACKEND_DIR = Path(__file__).resolve().parents[1]
 TEST_DATABASE_URL = os.environ.get(
@@ -113,3 +116,57 @@ def parse_set_cookie(header: str) -> tuple[str, str, dict[str, str]]:
         key, _, attribute_value = part.partition("=")
         attributes[key.lower()] = attribute_value
     return name, value, attributes
+
+
+# ---- Saved sessions (M5 history and statistics) -------------------------------------------
+
+HISTORY_PASSWORD = "correct horse battery"
+T0 = datetime(2026, 12, 1, 12, 0, tzinfo=UTC)
+ALL_VALID = [("valid", 200 + i) for i in range(5)]
+
+
+def register_user(client: TestClient, email: str) -> None:
+    response = post(client, "/api/auth/register", {"email": email, "password": HISTORY_PASSWORD})
+    assert response.status_code == 201
+
+
+def user_id(db_session: Session, email: str) -> uuid.UUID:
+    return db_session.scalars(select(User.id).where(User.email == email)).one()
+
+
+def add_session(
+    db_session: Session,
+    owner: uuid.UUID,
+    created_at: datetime,
+    outcomes: list[tuple[str, int | None]] = ALL_VALID,
+    session_id: uuid.UUID | None = None,
+) -> TestSession:
+    session = TestSession(
+        id=session_id or uuid.uuid4(),
+        user_id=owner,
+        schema_version=1,
+        created_at=created_at,
+        attempts=[
+            ReactionAttempt(attempt_index=i, outcome=o, reaction_ms=ms, delay_ms=1500)
+            for i, (o, ms) in enumerate(outcomes, start=1)
+        ],
+    )
+    db_session.add(session)
+    db_session.flush()
+    return session
+
+
+@pytest.fixture
+def ada(client: TestClient, db_session: Session) -> uuid.UUID:
+    """Registered and logged in as Ada (the client holds her cookie)."""
+    register_user(client, "ada@example.com")
+    return user_id(db_session, "ada@example.com")
+
+
+@pytest.fixture
+def grace(db_session: Session) -> uuid.UUID:
+    """Another user with her own sessions; never logged in on the client."""
+    user = User(email="grace@example.com", password_hash="$argon2id$fake")
+    db_session.add(user)
+    db_session.flush()
+    return user.id
