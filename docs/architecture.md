@@ -273,7 +273,7 @@ CREATE TABLE reaction_attempts (
 
 ## 8. Backend
 
-Built so far (M1–M2, M4); planned items are marked.
+Built so far (M1–M2, M4–M5); planned items are marked.
 
 ```text
 backend/
@@ -287,12 +287,14 @@ backend/
     db.py         engine, session dependency, naming convention
     models.py     SQLAlchemy models: User, TestSession, ReactionAttempt
     schemas.py    Pydantic models (camelCase aliases on the wire): Credentials, UserOut;
-                  SessionCreate (strict: StrictInt, no extra fields), SessionDetail
+                  SessionCreate (strict: StrictInt, no extra fields), SessionSummary,
+                  SessionDetail, SessionPage, RecentSession, Stats
     security.py   origin-check middleware (M1); hashing, JWT, cookie helpers, current_user (M2)
-    routers/      health.py, auth.py, sessions.py (POST; GET list and detail: M5) (stats.py: M5)
-    stats.py      half-up rounding and the per-session summary (M4); aggregation queries (M5)
+    routers/      health.py, auth.py, sessions.py (POST, GET list, GET detail), stats.py
+    stats.py      half-up rounding, the per-session summary (M4); user_stats aggregation (M5)
   tests/          conftest (Postgres + per-test rollback), auth, tokens, models, config,
-                  health, origin check, sessions, stats: 143 test runs
+                  health, origin check, sessions, session history, stats, user stats:
+                  172 test runs
 ```
 
 **Implementation**
@@ -310,23 +312,24 @@ backend/
 
 ## 9. Frontend
 
-Built so far (M1–M4); planned items are marked.
+Built so far (M1–M5).
 
 ```text
 frontend/src/
   main.tsx  App.tsx (routes)
-  api/       client.ts (fetch wrapper with timeout, ApiError), health.ts, auth.ts, sessions.ts
-             stats.ts; GET functions in sessions.ts; health.ts removed (UI health line dropped) (M5)
-  auth/      authStore.ts (auth state, useAuth), credentials.ts (form rules), redirect.ts
-             RequireAuth.tsx                                         (M5)
+  api/       client.ts (fetch wrapper with timeout and caller abort, ApiError), auth.ts,
+             sessions.ts (POST, list, detail), stats.ts, useApiResource.ts (data-loading hook)
+  auth/      authStore.ts (auth state, useAuth), credentials.ts (form rules), redirect.ts,
+             RequireAuth.tsx
   game/      unityHost.ts (page-lifetime instance), UnityGame.tsx, unityLoader.ts,
              bridge.ts (event envelope), sessionResult.ts (v1 parser, summary),
              playSession.ts (play state above the route, submission and retries),
              pendingSubmission.ts (the sessionStorage record)
-  pages/     PlayPage.tsx, AuthPages.tsx (login, register)
-             placeholders.tsx for Dashboard, History, SessionDetail  (real pages: M5)
-  components/ HealthStatus.tsx, AuthNav.tsx (header auth area)
-             TrendChart (SVG), shared attempts table; HealthStatus removed (M5)
+  pages/     DashboardPage.tsx, HistoryPage.tsx, SessionDetailPage.tsx, PlayPage.tsx,
+             AuthPages.tsx (login, register), NotFoundPage.tsx
+  components/ AuthNav.tsx (header auth area), TrendChart.tsx (SVG), AttemptsTable.tsx (shared),
+             StatusMessages.tsx (loading and error states)
+  format.ts  dates in the browser's timezone, milliseconds, valid rate
 frontend/public/unity/Build/   Unity WebGL output (git-ignored until approved)
 ```
 

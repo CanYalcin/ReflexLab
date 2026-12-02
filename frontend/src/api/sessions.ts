@@ -1,5 +1,5 @@
 import type { SessionResult } from '../game/sessionResult'
-import { apiRequest, REQUEST_TIMEOUT_MS } from './client'
+import { apiFetch, apiRequest, REQUEST_TIMEOUT_MS } from './client'
 
 // POST /api/sessions (docs/api-contract.md, sections 4 and 6.3). The server takes the owner from
 // the auth cookie; the body is exactly { id, schemaVersion, attempts }.
@@ -38,4 +38,46 @@ export async function submitSession(submission: SessionSubmission): Promise<Subm
   if (status === 401) return { kind: 'unauthorized' }
   if (status >= 500 && status <= 599) return { kind: 'retryable' }
   return { kind: 'rejected', status }
+}
+
+// ---- History (M5): GET /api/sessions and GET /api/sessions/{id} -------------------------------
+
+export type SessionSummary = {
+  id: string
+  createdAt: string
+  validCount: number
+  falseStartCount: number
+  timeoutCount: number
+  bestMs: number | null
+  averageMs: number | null
+}
+
+export type SessionDetail = SessionSummary & {
+  schemaVersion: number
+  attempts: SessionResult['attempts']
+}
+
+export type SessionPage = {
+  items: SessionSummary[]
+  total: number
+  limit: number
+  offset: number
+}
+
+/** Fixed page size of the history (D24). */
+export const HISTORY_PAGE_SIZE = 20
+
+export function listSessions(
+  { limit = HISTORY_PAGE_SIZE, offset = 0 }: { limit?: number; offset?: number },
+  signal?: AbortSignal,
+): Promise<SessionPage> {
+  const query = new URLSearchParams({ limit: String(limit), offset: String(offset) })
+  return apiFetch<SessionPage>(`/sessions?${query}`, { signal, timeoutMs: REQUEST_TIMEOUT_MS })
+}
+
+export function getSession(id: string, signal?: AbortSignal): Promise<SessionDetail> {
+  return apiFetch<SessionDetail>(`/sessions/${encodeURIComponent(id)}`, {
+    signal,
+    timeoutMs: REQUEST_TIMEOUT_MS,
+  })
 }

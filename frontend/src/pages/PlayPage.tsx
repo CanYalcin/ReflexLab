@@ -4,14 +4,9 @@ import { Link } from 'react-router'
 import { canRetryManually } from '../api/sessions'
 import type { FromState } from '../auth/redirect'
 import { playSession as defaultStore, type PlaySessionStore, type SaveStatus } from '../game/playSession'
-import { summarize, type Attempt, type SessionResult } from '../game/sessionResult'
+import { AttemptsTable, SessionSummaryLine } from '../components/AttemptsTable'
+import { summarize, type SessionResult } from '../game/sessionResult'
 import { UnityGame } from '../game/UnityGame'
-
-const OUTCOME_LABELS: Record<Attempt['outcome'], string> = {
-  valid: 'Valid',
-  false_start: 'Too early',
-  timeout: 'Too slow',
-}
 
 const ignoreEvent = () => {}
 const BACK_TO_PLAY: FromState = { from: '/play' }
@@ -37,7 +32,7 @@ export function PlayPage({ store = defaultStore }: { store?: PlaySessionStore })
       )}
 
       {state.status === 'completed' && (
-        <SessionResultView result={state.result} save={state.save} store={store} />
+        <SessionResultView id={state.id} result={state.result} save={state.save} store={store} />
       )}
       {state.status === 'invalid' && (
         <>
@@ -54,10 +49,12 @@ export function PlayPage({ store = defaultStore }: { store?: PlaySessionStore })
 }
 
 function SessionResultView({
+  id,
   result,
   save,
   store,
 }: {
+  id: string
   result: SessionResult
   save: SaveStatus
   store: PlaySessionStore
@@ -66,32 +63,14 @@ function SessionResultView({
   return (
     <div className="session-result" data-testid="session-result">
       <h2>Session result</h2>
-      <p className="session-summary">
-        {summary.validCount === 0
-          ? 'No valid reactions this time.'
-          : `Average ${summary.averageMs} ms · Best ${summary.bestMs} ms · ${summary.validCount}/${result.attempts.length} valid`}
-      </p>
-      <table>
-        <thead>
-          <tr>
-            <th scope="col">#</th>
-            <th scope="col">Outcome</th>
-            <th scope="col">Reaction</th>
-            <th scope="col">Delay</th>
-          </tr>
-        </thead>
-        <tbody>
-          {result.attempts.map((attempt) => (
-            <tr key={attempt.index} data-outcome={attempt.outcome}>
-              <td>{attempt.index}</td>
-              <td>{OUTCOME_LABELS[attempt.outcome]}</td>
-              <td>{attempt.reactionMs === null ? '—' : `${attempt.reactionMs} ms`}</td>
-              <td>{attempt.delayMs} ms</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-      <SaveStatusLine save={save} />
+      <SessionSummaryLine
+        validCount={summary.validCount}
+        attemptCount={result.attempts.length}
+        bestMs={summary.bestMs}
+        averageMs={summary.averageMs}
+      />
+      <AttemptsTable attempts={result.attempts} />
+      <SaveStatusLine save={save} sessionId={id} />
       <div className="play-actions">
         {(save.kind === 'failed' ||
           save.kind === 'serverUnavailable' ||
@@ -125,13 +104,20 @@ const rejectedMessage = (status: number) =>
   REJECTED_MESSAGES[status] ??
   `The server gave an unexpected answer (HTTP ${status}), so this result is not saved. Retry later, or discard it.`
 
-function SaveStatusLine({ save }: { save: SaveStatus }) {
+function SaveStatusLine({ save, sessionId }: { save: SaveStatus; sessionId: string }) {
   const message = (() => {
     switch (save.kind) {
       case 'saving':
         return <>Saving…</>
       case 'saved':
-        return <>Saved to your account.</>
+        return (
+          <>
+            Saved to your account.{' '}
+            <Link className="save-link" to={`/history/${sessionId}`}>
+              View session
+            </Link>
+          </>
+        )
       case 'checkingLogin':
         return <>Checking your login before saving…</>
       case 'serverUnavailable':

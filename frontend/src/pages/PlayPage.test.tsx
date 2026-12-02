@@ -87,7 +87,8 @@ describe('play page', () => {
 
     emit({ type: 'sessionCompleted', payload: result })
 
-    expect(await screen.findByText('Saved to your account.')).toBeInTheDocument()
+    expect(await screen.findByText(/Saved to your account\./)).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'View session' })).toHaveAttribute('href', `/history/${ID}`)
     expect(screen.getByRole('button', { name: 'Play again' })).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Discard and play again' })).not.toBeInTheDocument()
   })
@@ -98,6 +99,7 @@ describe('play page', () => {
     emit({ type: 'sessionCompleted', payload: result })
 
     expect(await screen.findByText(/to save this result/)).toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: 'View session' })).not.toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'Log in' })).toHaveAttribute('href', '/login')
     expect(screen.getByRole('link', { name: 'register' })).toHaveAttribute('href', '/register')
     expect(screen.getByRole('button', { name: 'Discard and play again' })).toBeInTheDocument()

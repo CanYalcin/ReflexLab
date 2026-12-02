@@ -18,17 +18,29 @@ function renderAt(path: string) {
 }
 
 describe('App routing', () => {
+  // The login check never answers here (fetch stays pending), so the auth state is `unknown`.
   it.each([
-    ['/', 'Dashboard'],
+    ['/', 'Reflex Lab'],
     ['/login', 'Log in'],
     ['/register', 'Register'],
     ['/play', 'Play'],
-    ['/history', 'History'],
-    ['/history/abc', 'Session abc'],
     ['/does-not-exist', 'Page not found'],
   ])('renders %s', (path, heading) => {
     renderAt(path)
 
     expect(screen.getByRole('heading', { level: 1, name: heading })).toBeInTheDocument()
+  })
+
+  it.each(['/history', '/history/abc'])('protects %s until the login is known', (path) => {
+    renderAt(path)
+
+    expect(screen.getByRole('status')).toHaveTextContent('Checking your login…')
+    expect(screen.queryByRole('heading', { level: 1 })).not.toBeInTheDocument()
+  })
+
+  it('no longer shows the API health line', () => {
+    renderAt('/')
+
+    expect(screen.queryByText(/API:/)).not.toBeInTheDocument()
   })
 })

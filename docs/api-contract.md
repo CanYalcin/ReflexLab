@@ -187,7 +187,7 @@ Concurrent requests with the same id follow the same rules: exactly one creates 
 
 ### `GET /api/sessions?limit=20&offset=0`
 
-Planned for M5. Requires auth. Returns only the caller's sessions, newest first.
+Requires auth. Returns only the caller's sessions, newest first.
 
 - **Ordering** is deterministic: `created_at` descending, then `id` descending, so pages are stable even when two sessions share a timestamp.
 - `limit` (1–100, default 20) and `offset` (≥ 0, default 0); values outside these ranges return `422`.
@@ -205,7 +205,7 @@ Planned for M5. Requires auth. Returns only the caller's sessions, newest first.
 
 ### `GET /api/sessions/{id}`
 
-Planned for M5. Requires auth.
+Requires auth.
 
 | Status | Body |
 |---|---|
@@ -215,7 +215,7 @@ Planned for M5. Requires auth.
 
 ### `GET /api/stats/me`
 
-Planned for M5. Requires auth. Aggregates over all of the caller's sessions, and only theirs, computed when read (nothing is stored precomputed). Reaction statistics use `valid` attempts only.
+Requires auth. Aggregates over all of the caller's sessions, and only theirs, computed when read (nothing is stored precomputed). Reaction statistics use `valid` attempts only.
 
 ```json
 {
@@ -252,9 +252,9 @@ Planned for M5. Requires auth. Aggregates over all of the caller's sessions, and
 | POST | `/api/auth/logout` | — | ✓ | ✅ M2 |
 | GET | `/api/auth/me` | ✓ | — | ✅ M2 |
 | POST | `/api/sessions` | ✓ | ✓ | ✅ M4 |
-| GET | `/api/sessions` | ✓ | — | M5 |
-| GET | `/api/sessions/{id}` | ✓ | — | M5 |
-| GET | `/api/stats/me` | ✓ | — | M5 |
+| GET | `/api/sessions` | ✓ | — | ✅ M5 |
+| GET | `/api/sessions/{id}` | ✓ | — | ✅ M5 |
+| GET | `/api/stats/me` | ✓ | — | ✅ M5 |
 
 ## 6. Unity ↔ React bridge contract
 

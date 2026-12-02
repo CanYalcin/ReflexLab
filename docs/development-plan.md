@@ -13,7 +13,7 @@
 | M2 Authentication | 3 | ✅ Done (`44b82bf`; merged in PR #2) |
 | M3 Unity game | 4–5 | ✅ Done (`174b347`; manual gameplay review passed; merged into `main` in PR #3 as merge commit `f39cb91`) |
 | M4 Sessions end to end | 6–7 | ✅ Done (design `320bf68`, merged in PR #5; code `8fd05eb`, merged into `main` in PR #6 as merge commit `5b3fb76`; manual acceptance tests passed) |
-| M5 Statistics and history | 8 | ⏭ Next: design agreed; documentation on `m5/history-and-stats`; implementation awaiting approval ([plan](#m5-statistics-and-history-day-8)) |
+| M5 Statistics and history | 8 | 🔍 Implemented on `m5/history-and-stats` (design `dcc234b`, merged in PR #7); awaiting review ([plan](#m5-statistics-and-history-day-8)) |
 | M6 Hardening and polish | 9 | — |
 | M7 Deployment | 10+ | Blocked on the cost decision |
 
@@ -298,7 +298,7 @@ Recorded as D22 (play flow, pending submission and storage) and D23 (client auth
 
 ## M5: Statistics and history (Day 8)
 
-**Status:** design agreed with the user (2026-12-02). Documentation is updated on branch `m5/history-and-stats`. Implementation starts only after the user approves these documents.
+**Status:** design agreed with the user and merged (`dcc234b`, PR #7, 2026-12-02); implemented on branch `m5/history-and-stats`, awaiting review. See **Delivered (M5)** at the end of this section.
 
 **Goal:** a logged-in user sees their statistics and trend on the dashboard, browses their saved sessions page by page, and opens any session to see its attempts. Guests keep playing freely and never see private data.
 
@@ -426,6 +426,22 @@ Recorded as D24 in [architecture §12](architecture.md#12-decision-log). The API
 6. **Frontend dashboard:** the guest and authenticated views, the tiles, the trend chart, removal of the health line (the now unused `HealthStatus` component, its test and `api/health.ts` go with it), the View session link on the play page; their tests.
 7. **Validation:** every suite in the `CLAUDE.md` validation table, a real-browser end-to-end check, and a manual test guide with Beekeeper Studio queries.
 8. **Review gate:** a report, then stop. Nothing is committed or pushed without the user's approval.
+
+**Delivered (M5)**
+
+- Backend:
+  - `GET /api/sessions` and `GET /api/sessions/{id}` in `app/routers/sessions.py`: caller-only queries ordered `created_at DESC, id DESC`, `limit`/`offset` validated by FastAPI (`422`), attempts loaded with `selectinload`, the same `404` for foreign and missing sessions. `to_summary` (shared by the list and `to_detail`) reuses M4's `summarize`.
+  - `GET /api/stats/me` in `app/routers/stats.py`, with the aggregation in `app/stats.py` (`user_stats`): two SQL queries (`count … FILTER`, `min`, `avg`, `percentile_cont(0.5)`; the 20 most recent per-session averages), rounded by `round_half_up`.
+  - Schemas `SessionSummary` (parent of `SessionDetail`, wire format unchanged), `SessionPage`, `RecentSession`, `Stats`. No migration; the database stays at `0003`.
+- Frontend:
+  - `api/sessions.ts` (`listSessions`, `getSession`, `HISTORY_PAGE_SIZE`), `api/stats.ts`, `api/useApiResource.ts` (one request per key, abort on unmount or key change, manual retry, `401` → anonymous). `apiRequest` now combines the 10-second timeout with a caller's abort signal.
+  - `auth/RequireAuth.tsx`; `pages/DashboardPage.tsx` (guest and personal views), `pages/HistoryPage.tsx`, `pages/SessionDetailPage.tsx`, `pages/NotFoundPage.tsx`; `components/TrendChart.tsx`, `components/AttemptsTable.tsx` (shared with the play page), `components/StatusMessages.tsx`; `format.ts`.
+  - The play page shows **View session** after a save (the play state now carries the session id).
+  - Removed: `pages/placeholders.tsx`, `components/HealthStatus.tsx` and its test, `api/health.ts` (`GET /api/health` itself is unchanged).
+- Tests: backend 172 (143 before), frontend 225 in 17 files (186 before), Unity EditMode 37 (unchanged). No new dependencies.
+- Verified locally:
+  - live API with seeded test accounts (`e2e-m5-…`): statistics equal to an independent calculation and to read-only SQL on every field (including a half-up average and a median ending in `.5`); `recentSessions` capped at 20, oldest first, with a gap; the API's ordering identical to SQL's `ORDER BY created_at DESC, id DESC`;
+  - real browser (headless Chromium): guest dashboard without a statistics request and without the health line; `/history` → login → back; 20 rows on page 1 and the rest on page 2 with the range text; Back from a detail to the same page; a page beyond the last and an invalid page; dashboard tiles, outcome counts and a trend with a gap; another account's session shows "Session not found"; logout on `/history?page=2` → login → back to `/history?page=2`; a real game saved and opened through **View session**; with the API stopped, the error and Retry, and after the restart (expired session) the redirect to login; no `DELETE` request anywhere.
 
 **🎯 Milestone: history and statistics.** Play several games → the dashboard shows the right numbers and trend → the history lists them page by page → each detail matches its game.
 

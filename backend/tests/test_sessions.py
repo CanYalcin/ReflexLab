@@ -179,12 +179,16 @@ def test_logout_never_deletes_saved_sessions(client: TestClient, db_session: Ses
 
 
 def test_there_is_no_endpoint_that_deletes_sessions(client: TestClient) -> None:
-    """M4 adds POST only; list and detail are M5, and nothing ever deletes sessions."""
+    """POST (M4), list and detail (M5); nothing ever deletes or changes a saved session."""
     paths = client.get("/api/openapi.json").json()["paths"]
     session_routes = {(path, method) for path, operations in paths.items() for method in operations}
     session_routes = {(p, m) for p, m in session_routes if p.startswith("/api/sessions")}
 
-    assert session_routes == {("/api/sessions", "post")}
+    assert session_routes == {
+        ("/api/sessions", "post"),
+        ("/api/sessions", "get"),
+        ("/api/sessions/{session_id}", "get"),
+    }
     assert not any(m == "delete" for operations in paths.values() for m in operations)
 
 
