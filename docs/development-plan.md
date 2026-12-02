@@ -12,8 +12,8 @@
 | M1 Walking skeleton and integration spike | 1–2 | ✅ Done (Part A `c312bcb`, Part B `32c95d6`; merged in PR #1) |
 | M2 Authentication | 3 | ✅ Done (`44b82bf`; merged in PR #2) |
 | M3 Unity game | 4–5 | ✅ Done (`174b347`; manual gameplay review passed; merged into `main` in PR #3 as merge commit `f39cb91`) |
-| M4 Sessions end to end | 6–7 | 🔍 Implemented on `m4/end-to-end-sessions` (design `320bf68`); awaiting review ([plan](#m4-sessions-end-to-end-days-67)) |
-| M5 Statistics and history | 8 | — |
+| M4 Sessions end to end | 6–7 | ✅ Done (design `320bf68`, merged in PR #5; code `8fd05eb`, merged into `main` in PR #6 as merge commit `5b3fb76`; manual acceptance tests passed) |
+| M5 Statistics and history | 8 | ⏭ Next: design agreed; documentation on `m5/history-and-stats`; implementation awaiting approval ([plan](#m5-statistics-and-history-day-8)) |
 | M6 Hardening and polish | 9 | — |
 | M7 Deployment | 10+ | Blocked on the cost decision |
 
@@ -129,7 +129,7 @@ Every milestone ends with:
 
 ## M4: Sessions end to end (Days 6–7)
 
-**Status:** design agreed with the user and committed (`320bf68`, 2026-12-01); implemented on branch `m4/end-to-end-sessions`, awaiting review. See **Delivered (M4)** at the end of this section.
+**Status:** ✅ done. Design `320bf68` (merged in PR #5) and implementation `8fd05eb` (merged in PR #6, 2026-12-01); the user's manual acceptance tests passed. See **Delivered (M4)** at the end of this section.
 
 **Goal:** play as a guest or logged in, save the completed session permanently in PostgreSQL under the player's account, and see whether it was saved, through the real browser flow.
 
@@ -298,11 +298,136 @@ Recorded as D22 (play flow, pending submission and storage) and D23 (client auth
 
 ## M5: Statistics and history (Day 8)
 
-- `GET /api/sessions` (paginated list) and `GET /api/sessions/{id}` (detail), moved from M4. Tests: ownership (a foreign session returns `404`), pagination, ordering.
-- `GET /api/stats/me`: aggregates, median, recent sessions, reusing M4's half-up rounding helper. Tests with known fixtures, including the empty user.
-- Dashboard: stat tiles and an SVG trend line.
-- History list with pagination; session detail with its attempts.
-- `RequireAuth` for `/history` and `/history/:id`, redirecting to `/login` and back (moved from M4).
+**Status:** design agreed with the user (2026-12-02). Documentation is updated on branch `m5/history-and-stats`. Implementation starts only after the user approves these documents.
+
+**Goal:** a logged-in user sees their statistics and trend on the dashboard, browses their saved sessions page by page, and opens any session to see its attempts. Guests keep playing freely and never see private data.
+
+### Agreed decisions
+
+Recorded as D24 in [architecture §12](architecture.md#12-decision-log). The API is defined in [contract §4](api-contract.md#4-endpoints) and stays the source of truth.
+
+**Scope**
+
+- Backend: `GET /api/sessions` (paginated list), `GET /api/sessions/{id}` (detail) and `GET /api/stats/me`, exactly as in the contract.
+- Frontend: the real dashboard (`/`), the history page (`/history`), the session detail page (`/history/:id`), `RequireAuth`, and a small "View session" link after a save on the play page.
+- Database: the existing `test_sessions` and `reaction_attempts` tables and the existing index `ix_test_sessions_user_id_created_at`. **No migration and no schema change.** Existing data is neither altered nor deleted.
+- Unity is unchanged. No new dependencies.
+
+**API rules (contract §4)**
+
+- All three endpoints require authentication and return **only the caller's data**. As `GET` requests they have no Origin check.
+- **Ordering** of the history is deterministic: `created_at DESC, id DESC`, so pages stay stable even when two sessions share a timestamp.
+- **Pagination:** `limit` 1–100 (default 20) and `offset` ≥ 0 (default 0); values outside these ranges return `422`. An offset past the end returns `items: []` with the real `total`.
+- **Ownership:** a session that belongs to another user and a session that does not exist return the **same** `404` (status and body). An id that is not a UUID returns `422`.
+- **No stored aggregates** (architecture §7): every summary and statistic is computed from the stored attempts when it is read.
+
+**Metric definitions**
+
+- `reaction_ms` is set exactly when the outcome is `valid` (database constraint), and SQL aggregates ignore `NULL`, so every reaction statistic covers valid attempts only.
+- **Best:** the minimum reaction time over all valid attempts.
+- **Average:** the mean of **all valid attempts across all sessions**, weighted by attempt. Never an average of session averages.
+- **Median:** the median (`percentile_cont(0.5)`) of all valid attempts.
+- **Outcome counts** (`validCount`, `falseStartCount`, `timeoutCount`) and `attemptCount` cover all attempts.
+- **Valid rate** (dashboard only): `validCount / attemptCount`, shown as a whole percentage; `0%` when there are no attempts (no division by zero).
+- **Rounding:** averages and medians are rounded half up to 1 decimal by M4's `round_half_up`. SQL returns the exact values (`avg` as `numeric`); Python rounds them. Per-session summaries reuse M4's `summarize` and `to_detail`, so the same session shows the same average in the list, the detail and `recentSessions`.
+
+**Dashboard (`/`, public)**
+
+- **Guests** see a short introduction, a **Play** button and links to log in or register. They never request or see statistics.
+- **Authenticated users** see their statistics from `GET /api/stats/me`:
+  - tiles: sessions played, best, average, median, valid rate, and the outcome counts (valid, too early, too slow); `—` where a value is `null`;
+  - the **trend chart** of their 20 most recent sessions;
+  - a link to the history.
+- While the login state is `unknown` the dashboard shows "Checking your login…"; when it is `unavailable`, "Can't reach the server" with a Retry. Neither is treated as a guest.
+- The "API: ok · Database: ok" health line is **removed** from the UI. `GET /api/health` stays unchanged for readiness checks, development and CI.
+
+**Trend chart**
+
+- A small hand-written SVG line chart, no chart library: the per-session averages of the 20 most recent sessions, oldest → newest (`recentSessions`).
+- A session without valid attempts (`averageMs: null`) leaves a **gap** in the line; an isolated point is drawn as a dot.
+- **Responsive:** a `viewBox` scaled to the container width. **Accessible:** `role="img"` with a text summary (for example "Average per session, last 12 sessions, from 231 to 287 ms"), plus the values as a visually hidden list. Minimal decoration: the line, points and the minimum and maximum labels.
+- With no valid session yet, a short message replaces the chart.
+
+**History (`/history`, login required)**
+
+- A table, newest first: date and time (browser timezone), valid attempts out of 5, best, average, false starts and timeouts. Each row links to its detail page.
+- **Pagination:** a fixed page size of 20; the page number is in the URL (`?page=N`, offset `(N−1) × 20`), with **Previous** and **Next** buttons and a range such as "Sessions 21–40 of 42".
+  - An invalid page number (missing, not a positive integer) resolves to page 1.
+  - A valid page beyond the last shows "No sessions on this page" with a link to page 1.
+- **Empty history:** "No saved sessions yet" with a link to Play.
+- Opening a session keeps the history location (`/history?page=N`) in router state; the detail page's **Back to history** returns to that page. The browser's back button works naturally because the page is in the URL.
+
+**Session detail (`/history/:id`, login required)**
+
+- Date and time, the summary line in the play page's format, and the attempts table (number, outcome, reaction, delay). The M3 table becomes a shared component used by both pages.
+- **Not found** (`404`, including another user's session): "Session not found" with a link to the history. An id that is not a UUID shows the same message without a request.
+
+**`RequireAuth` and redirects**
+
+| Auth state | `RequireAuth` shows |
+|---|---|
+| `unknown` | "Checking your login…" (no redirect) |
+| `unavailable` | "Can't reach the server" with Retry; **not** a redirect, because `unavailable` is never treated as `anonymous` (D23) |
+| `anonymous` | a redirect to `/login`, keeping the protected location (path and query) as the redirect target |
+| `authenticated` | the page |
+
+- After login or registration the user returns to that protected location (M4's `redirectTarget`).
+- **Logout on a protected page** (`/history`, `/history/:id`): the auth state becomes `anonymous` as in M4, `RequireAuth` redirects to `/login` with the protected location as the target, and a later login returns there. The protected page unmounts, so its data is discarded and never shown while anonymous.
+- A `401` while loading data calls `authStore.markAnonymous()`, which leads to the same redirect.
+
+**Loading and error states**
+
+- Loading: "Loading…" (`role="status"`).
+- Network error, timeout (10 s, as in M4) or `5xx`: "Couldn't load …" with a **Retry**.
+- Data is fetched with the existing `apiFetch` and one small hook with an abort on unmount; no data-fetching library.
+
+**After a save (play page)**
+
+- Next to "Saved to your account.", a small **View session** link to `/history/{sessionId}`. The confirmation stays as it is; the link is not visually dominant.
+
+### Already in place (do not rebuild)
+
+- Backend: `app/routers/sessions.py` (`POST`, `to_detail`), `app/stats.py` (`round_half_up`, `summarize`), `app/schemas.py` (`SessionDetail`), the M4 models and migration `0003_sessions`, `current_user`.
+- Frontend: `api/client.ts` (`apiFetch` with timeout), `auth/authStore.ts` (four states, `markAnonymous`), `auth/redirect.ts` (`redirectTarget`), `components/AuthNav.tsx`, `pages/PlayPage.tsx` (result table and summary).
+- Placeholders to replace: `DashboardPage`, `HistoryPage`, `SessionDetailPage` in `pages/placeholders.tsx`.
+
+### Planned tests
+
+- **Backend:**
+  - list: `401` without a cookie; ordering `created_at DESC, id DESC` including equal timestamps; `limit`, `offset` and `total`; `422` for `limit` 0 and 101 and `offset` −1; an empty history; an offset past the end; another user's sessions never appear;
+  - detail: found (equal to the `POST` response); another user's session and a missing one return identical `404` responses; a non-UUID id returns `422`;
+  - stats: known fixtures (the contract example); the empty user; median with odd and even counts; half-up rounding at `.25` and `.75`; the average weighted by attempt, not by session; `recentSessions` capped at 20 and ordered oldest → newest; `null` average for a session without valid attempts; other users' data excluded;
+  - consistency: one session's average is identical in the list, the detail and `recentSessions`.
+- **Frontend:**
+  - `RequireAuth` in all four states, including the redirect target and the return after login;
+  - logout on a protected page redirects to `/login` and returns after login, without showing protected data;
+  - history: loading, empty, rows, `?page` handling (invalid → 1, beyond the last → empty-page message), Previous/Next, the range text, error with Retry, `401` → anonymous, the history location kept for Back;
+  - detail: found, `404`, a non-UUID id without a request;
+  - dashboard: guest view without a stats request, unknown and unavailable states, tiles, valid rate with zero attempts, the health line gone;
+  - trend chart: gaps for `null`, an isolated point, the accessible summary, no chart for no data;
+  - play page: the View session link after a save only;
+  - API functions: query strings and error handling.
+- **Unity:** no changes; the 37 EditMode tests must still pass.
+- **Manual (user), with Beekeeper Studio for the database:**
+  - play a few games, then compare the dashboard tiles and the trend with read-only SQL;
+  - history order and the detail against the attempts table;
+  - pagination through the API in the address bar (for example `/api/sessions?limit=2&offset=2`) or with more than 20 sessions;
+  - logged out, `/history` redirects to login and returns after login; logout on `/history` does the same;
+  - another account sees none of the first account's sessions, and a pasted detail URL of another account shows "Session not found";
+  - with the API stopped, the error state and Retry.
+
+### Implementation sequence
+
+1. **Documentation** (this change): the agreed design, the contract clarifications and D24. Review before any code.
+2. **Backend list and detail:** `SessionSummary` and `SessionPage` schemas (`SessionDetail` extends the summary; the wire format is unchanged), the two `GET` routes with ownership and pagination, their tests.
+3. **Backend statistics:** `routers/stats.py`, the SQL aggregates rounded by `round_half_up`, the `Stats` schema, its tests; ruff and pytest green.
+4. **Frontend data layer and routing:** the `GET` functions in `api/sessions.ts` and a new `api/stats.ts`, the data-loading hook, `RequireAuth`, the route wiring; their tests.
+5. **Frontend history and detail:** the history page with pagination, the detail page, the shared attempts table; their tests.
+6. **Frontend dashboard:** the guest and authenticated views, the tiles, the trend chart, removal of the health line (the now unused `HealthStatus` component, its test and `api/health.ts` go with it), the View session link on the play page; their tests.
+7. **Validation:** every suite in the `CLAUDE.md` validation table, a real-browser end-to-end check, and a manual test guide with Beekeeper Studio queries.
+8. **Review gate:** a report, then stop. Nothing is committed or pushed without the user's approval.
+
+**🎯 Milestone: history and statistics.** Play several games → the dashboard shows the right numbers and trend → the history lists them page by page → each detail matches its game.
 
 ## M6: Hardening and polish (Day 9)
 

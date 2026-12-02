@@ -187,7 +187,12 @@ Concurrent requests with the same id follow the same rules: exactly one creates 
 
 ### `GET /api/sessions?limit=20&offset=0`
 
-Planned for M5. Requires auth. Returns the caller's sessions, newest first.
+Planned for M5. Requires auth. Returns only the caller's sessions, newest first.
+
+- **Ordering** is deterministic: `created_at` descending, then `id` descending, so pages are stable even when two sessions share a timestamp.
+- `limit` (1–100, default 20) and `offset` (≥ 0, default 0); values outside these ranges return `422`.
+- `total` is the number of the caller's sessions. An `offset` past the end returns `items: []` with the real `total`.
+- Each item is a `SessionSummary`, computed from the stored attempts when read (nothing is stored precomputed).
 
 ```json
 {
@@ -205,12 +210,12 @@ Planned for M5. Requires auth.
 | Status | Body |
 |---|---|
 | 200 | `SessionDetail` |
-| 404 | `{ "detail": "Session not found" }`. Also returned when the session belongs to another user |
+| 404 | `{ "detail": "Session not found" }`. Returned identically (status and body) for a missing session and for another user's session, so the two cannot be told apart |
 | 422 | The id is not a UUID |
 
 ### `GET /api/stats/me`
 
-Planned for M5. Requires auth. Aggregates over all of the caller's sessions. Reaction statistics use `valid` attempts only.
+Planned for M5. Requires auth. Aggregates over all of the caller's sessions, and only theirs, computed when read (nothing is stored precomputed). Reaction statistics use `valid` attempts only.
 
 ```json
 {
@@ -230,6 +235,12 @@ Planned for M5. Requires auth. Aggregates over all of the caller's sessions. Rea
 
 - `recentSessions` holds up to the 20 most recent sessions, ordered **oldest → newest** so the chart can plot it directly. `averageMs` is `null` for a session with no valid attempts.
 - A user with no sessions gets all counts `0`, all `*Ms` fields `null`, and `recentSessions: []`.
+- **Definitions:**
+  - `attemptCount`, `validCount`, `falseStartCount` and `timeoutCount` count all of the caller's attempts;
+  - `bestMs` is the minimum reaction time over all valid attempts;
+  - `averageMs` is the mean of **all valid attempts across all sessions** (weighted by attempt, not an average of session averages);
+  - `medianMs` is the median of all valid attempts;
+  - averages and medians are rounded half up to 1 decimal (section 1); a session's `averageMs` in `recentSessions` equals its `averageMs` in the list and the detail.
 
 ## 5. Endpoint summary
 

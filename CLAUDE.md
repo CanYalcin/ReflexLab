@@ -4,9 +4,9 @@ Minimal browser-based reaction time test. A Unity WebGL game is embedded in a Re
 
 Read before working on a feature:
 
-- [docs/architecture.md](docs/architecture.md): decisions (decision log D1–D21), component boundaries, Unity lifecycle, game rules and timing, security model, data model.
+- [docs/architecture.md](docs/architecture.md): decisions (decision log D1–D24), component boundaries, Unity lifecycle, game rules and timing, security model, data model.
 - [docs/api-contract.md](docs/api-contract.md): REST endpoints and the Unity ↔ React bridge contract (SessionResult v1).
-- [docs/development-plan.md](docs/development-plan.md): milestones, scope, current status, and the **agreed M4 design**.
+- [docs/development-plan.md](docs/development-plan.md): milestones, scope, current status, the M4 design, and the **agreed M5 design**.
 
 ## Project status
 
@@ -16,8 +16,9 @@ Read before working on a feature:
 | M1 Walking skeleton + Unity integration spike | ✅ Merged (PR #1) |
 | M2 Backend authentication | ✅ Merged (PR #2) |
 | M3 Reaction game (Unity + minimal React result view) | ✅ Merged (PR #3) |
-| **M4 Sessions end to end** | **Implemented on `m4/end-to-end-sessions`; awaiting review** ([plan](docs/development-plan.md#m4-sessions-end-to-end-days-67)) |
-| M5 Statistics and history, M6 Hardening, M7 Deployment | Planned (M7 blocked on the cost decision) |
+| M4 Sessions end to end | ✅ Merged (PR #5 design, PR #6 code) |
+| **M5 Statistics and history** | **Next. Design agreed; documentation on `m5/history-and-stats`; implementation needs explicit approval** ([plan](docs/development-plan.md#m5-statistics-and-history-day-8)) |
+| M6 Hardening, M7 Deployment | Planned (M7 blocked on the cost decision) |
 
 ## Essentials (details in the linked docs)
 
@@ -35,6 +36,10 @@ Read before working on a feature:
   - Logged-in results are saved automatically; guests can play and save after logging in. Same UUID on every retry; a pending submission is bound to its owner before its first request and never sent under another account, and it is never silently replaced: a new game starts only after it is saved or discarded.
   - Logout and discard never delete saved sessions; logout only clears the auth cookie and the saved summary on screen. Nothing is submitted while auth is `unknown` or `unavailable`, and `unavailable` is never treated as `anonymous`.
   - React auth state is a module-level store (`unknown`, `anonymous`, `authenticated`, `unavailable`) fed by `/api/auth/me` ([plan](docs/development-plan.md#m4-sessions-end-to-end-days-67), [contract §6.3](docs/api-contract.md#63-react-responsibilities-on-sessioncompleted)).
+- **M5 history and statistics (agreed design, D24):**
+  - The dashboard (`/`) is public: guests see an introduction and Play, logged-in users their statistics and a hand-written SVG trend chart. `/history` and `/history/:id` require login (`RequireAuth`: waits while `unknown`, shows an error with Retry while `unavailable`, redirects `anonymous` users to `/login` and back).
+  - History is ordered `created_at DESC, id DESC`, 20 per page (`?page=N`); another user's session and a missing one return the same `404`. Statistics cover only the caller's data, are computed at read time (never stored), and the average is weighted by valid attempt, rounded half up as in M4.
+  - [Plan](docs/development-plan.md#m5-statistics-and-history-day-8), [contract §4](docs/api-contract.md#4-endpoints).
 
 ## Technology stack (exact versions in the lockfiles)
 
