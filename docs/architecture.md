@@ -134,7 +134,7 @@ The exact message contract is in [api-contract.md §6](api-contract.md#6-unity--
    - **Pause in Unity:** input is disabled, an active attempt is discarded, and vSync is turned off with `targetFrameRate` set to 1 (Unity ignores `targetFrameRate` while vSync is on). Measured: about 1.4 frames per second while hidden, versus about 130 before.
    - **Teardown:** `Quit()` is reserved for real teardown: `unityHost.destroy()`, called by Vite HMR dispose and by tests. The canvas stays in the document until `Quit()` resolves, because Unity resolves its canvas through the document; a detached canvas made every quit log 8 Emscripten handler errors. Each canvas has a unique id.
    - **Load failure (M6, D25):** a failed creation is cleared, so a user-initiated Retry starts a new attempt. There is still at most one instance.
-8. **Container shape (M6, D25).** React sizes the game container: 16:9 on wide screens and 4:5 at 640 px and below, capped to the visible viewport height. Unity's canvas follows its container, and its UI scales with the screen size (`CanvasScaler` reference 960×540, match 0.5), so a taller container gives larger text without any Unity change.
+8. **Container shape (M6, D25).** React sizes the game container: 4:5 on narrow portrait screens (640 px wide or less) and 16:9 otherwise, capped to the visible viewport height. On short screens (landscape phones) the page heading is hidden visually, so the whole game fits. Unity's canvas follows its container, and its UI scales with the screen size (`CanvasScaler` reference 960×540, match 0.5), so a taller container gives larger text without any Unity change.
 
 ### Build and placement
 
@@ -319,7 +319,7 @@ backend/
 
 ## 9. Frontend
 
-Built so far (M1–M5).
+Built in M1–M6.
 
 ```text
 frontend/src/
@@ -328,22 +328,28 @@ frontend/src/
              sessions.ts (POST, list, detail), stats.ts, useApiResource.ts (data-loading hook)
   auth/      authStore.ts (auth state, useAuth), credentials.ts (form rules), redirect.ts,
              RequireAuth.tsx
-  game/      unityHost.ts (page-lifetime instance), UnityGame.tsx, unityLoader.ts,
+  game/      unityHost.ts (page-lifetime instance), UnityGame.tsx (game box, loading and failure
+             overlays), loadingPhase.ts (real Unity progress to a loading phase), unityLoader.ts,
              bridge.ts (event envelope), sessionResult.ts (v1 parser, summary),
              playSession.ts (play state above the route, submission and retries),
              pendingSubmission.ts (the sessionStorage record)
   pages/     DashboardPage.tsx, HistoryPage.tsx, SessionDetailPage.tsx, PlayPage.tsx,
              AuthPages.tsx (login, register), NotFoundPage.tsx
-  components/ AuthNav.tsx (header auth area), TrendChart.tsx (SVG), AttemptsTable.tsx (shared),
+  components/ AuthNav.tsx (header auth area), ThemeSelect.tsx (System, Light, Dark),
+             TrendChart.tsx (SVG in real pixels), useElementWidth.ts (ResizeObserver hook),
+             AttemptsTable.tsx (attempts table, outcome chips, SessionStats; play and detail),
+             MsFigure.tsx (a value with a smaller unit), Placeholders.tsx (loading placeholders),
              StatusMessages.tsx (loading and error states)
-  format.ts  dates in the browser's timezone, milliseconds, valid rate
+  shell/     PageErrorBoundary.tsx, pageTitle.ts (usePageTitle), ScrollToTop.tsx
+  theme/     themeStore.ts (theme choice, data-theme, localStorage)
+  format.ts  dates in the browser's timezone (long and compact), milliseconds, valid rate
+  index.css  design tokens and all styles (D25)
 frontend/public/unity/Build/   Unity WebGL output (git-ignored until approved)
 ```
 
 - **Routes:** `/login`, `/register`, `/` (dashboard), `/play`, `/history`, `/history/:id`.
   - Public: `/`, `/play` (guests play, D22), `/login`, `/register`. The dashboard shows statistics only to logged-in users (D24).
   - `RequireAuth` (M5, D24) protects `/history` and `/history/:id`: it waits while the auth state is `unknown`, shows an error with Retry while `unavailable` (never treated as logged out, D23), and redirects `anonymous` users to `/login` with the protected location as the redirect target.
-- **M6 (planned, D25)** adds a theme module and header control, an error boundary, page-title and scroll-reset hooks, and a width-measuring hook for the trend chart. File names are fixed during implementation, and this listing is updated in the M6 documentation pass.
 - **Play flow (M4):** the pending submission, its submission and retries are specified in [api-contract.md §6.3](api-contract.md#63-react-responsibilities-on-sessioncompleted) (D22).
 - **Dependencies:**
   - Runtime: `react`, `react-dom`, `react-router`.
@@ -368,7 +374,7 @@ frontend/public/unity/Build/   Unity WebGL output (git-ignored until approved)
 - **Styling:** plain CSS in `index.css`, built on design tokens (CSS custom properties) with light and dark values. There is no CSS framework or UI library.
 - **Theme:** follows `prefers-color-scheme` by default. A header control (System, Light, Dark) can override it through `data-theme` on `<html>`, and a small blocking script in `index.html` applies the stored choice before the first paint.
 - **Responsive layout:**
-  - one narrow-screen breakpoint at 640 px;
+  - one narrow-screen breakpoint at 640 px (the game's 4:5 shape also requires portrait orientation);
   - the page never scrolls horizontally; wide content such as the history table scrolls inside its own container;
   - touch targets are at least 44 px on narrow screens.
 - **Accessibility:**
@@ -378,6 +384,8 @@ frontend/public/unity/Build/   Unity WebGL output (git-ignored until approved)
   - WCAG AA contrast in both themes;
   - outcome colours always paired with a text label.
 - **Navigation:** push and replace navigations scroll to the top; back and forward keep the browser's behaviour.
+- **Loading:** pages that load data show static placeholders with the shape of the content (no animation), so nothing jumps when it arrives; a visually hidden status announces the loading. The game shows Unity's real download progress, then an indeterminate start phase.
+- **Theme switches** turn transitions off for two frames, so every element changes at once.
 - **Errors:**
   - an error boundary around the routed content shows a generic fallback with Reload and a link to the dashboard, and resets when the location changes;
   - error copy says what happened and what to do next. It never shows server `detail` strings, stack traces, request URLs or internal identifiers; details go to the console only.
@@ -450,7 +458,7 @@ reflexlab.<portfolio-domain>  ──A record──►  EC2 (Elastic IP)
 | D22 | Play flow and storage (user decision, M4): PostgreSQL is the only permanent store of saved sessions. A completed result gets a client UUID; until the server confirms the save (`201`/`200`), it is one pending submission per tab in `sessionStorage` (UUID, payload, owner user id and a minimal state: `pending`, `failed`, or `rejected` with its status; no credentials or response bodies), then that browser record is removed. After a reload only `pending` is sent again. Authenticated results are submitted automatically; guests play freely and save after logging in, bound to that user before the first request. Nothing is submitted while auth is `unknown` or `unavailable`. Same UUID and payload on every retry: 3 automatic retries (1/2/4 s, 10 s timeout) for network errors, timeouts and `5xx` only, then manual Retry; `409`/`422` are terminal; `403` and any unexpected status are never retried automatically but offer a manual Retry. A pending submission is never sent under another account; the server takes ownership from the cookie only. Logout and discard never delete saved data; logout clears a saved summary from the screen only. A new game starts only after save or discard; no game is mounted while a restored pending submission is unresolved | Login required before playing; results in memory only; saved results kept in browser storage; `localStorage`; a queue of several results; blocking input inside Unity | Lets visitors try the game first without losing a result to a login, a reload or a failed request, while the database stays the single source of truth. Idempotency (D7) makes every retry safe. Owner binding stops one user's result from being saved under another account. Gating in React keeps Unity a pure game client |
 | D23 | Client auth state in a module-level store with `useAuth()` (`useSyncExternalStore`); states `unknown`, `anonymous`, `authenticated`, `unavailable`; `/api/auth/me` once at startup with a manual Retry; a `401` sets `anonymous` (user decision, M4) | React Context provider; an auth library; a token in browser storage | Same pattern as `unityHost` and `playSession`, and readable by the play-flow store outside React. `unavailable` keeps a server outage from looking like a logout. The HttpOnly cookie stays the only credential |
 | D24 | History and statistics (user decision, M5): the dashboard (`/`) is public, with an introduction and Play for guests and personal statistics only for logged-in users; `/history` and `/history/:id` use `RequireAuth` (`unknown`: wait; `unavailable`: error with Retry, no redirect; `anonymous`: redirect to `/login` with the protected location as target, also after logout on a protected page; `authenticated`: the page), and login returns there. History ordered `created_at DESC, id DESC`, 20 per page with `?page=N` in the URL. Metrics over the caller's data only, computed at read time: best = minimum, average = mean of all valid attempts (weighted by attempt), median of all valid attempts, outcome counts over all attempts, M4's half-up rounding; valid rate `validCount / attemptCount` (0% without attempts). Trend: a hand-written SVG line of the 20 most recent session averages with gaps for sessions without valid attempts. The UI health line is removed (`/api/health` stays) | Dashboard behind login; infinite scroll or keyset pagination; average of session averages; a chart library; stored aggregates | Guests keep the open play flow (D22) without seeing private data. `unavailable` must not look like a logout (D23). A page number in the URL survives reload and back. Attempt-weighted metrics give every valid reaction the same weight, so a session with one valid attempt cannot skew the average. A small hand-written SVG needs no dependency, and computing at read time can never go stale |
-| D25 | Visual polish, UX and error handling (user decision, M6): **design tokens** as CSS custom properties with an instrument-like identity taken from the game (slate surfaces, signal green as the single accent, green/red/amber outcome colours always with text labels, tabular figures), WCAG AA in both themes; **themes** follow `prefers-color-scheme`, overridable by a header control (System, Light, Dark) stored in `localStorage` (`reflexlab-theme`, display preference only) and applied before the first paint; **one 640 px breakpoint**: two-row header, 4:5 game container capped to the viewport height (16:9 above), compact history table with fewer columns and in-container scrolling only; **accessibility**: skip link, labelled nav, visible focus rings, a title per route, scroll to top on push and replace navigations; **error handling**: an error boundary around the routed content (generic fallback, console-only details, reset on navigation), a Unity load-failure message with Retry through the existing host, and an `expired` reason on `anonymous` after a `401` to a request made while `authenticated`, explained on the login page (never after logout, a startup `401` or a guest; network errors and `5xx` never set `anonymous`); a timing disclaimer on the play page; real Unity loading progress from `onProgress` (indeterminate if none); a README with a Mermaid diagram and screenshots. No new dependencies; Unity, the bridge, D19, D22, D23 (apart from the reason) and D24 unchanged | A CSS framework or UI library; dark-only; System-only themes without a toggle; a stacked-card history on phones; Unity-side text or palette changes; fabricated loading percentages; a `?expired=1` URL flag | The app already had the right behaviour but read like an unstyled document and overflowed on phones. Tokens and one breakpoint fix both with plain CSS. A taller container makes Unity's screen-size-scaled UI readable without a rebuild. A real table keeps its semantics on phones. The `expired` reason in the store needs no URL state and leaves every M4/M5 rule intact. A theme override is a common user expectation and costs one key in `localStorage` with no data in it |
+| D25 | Visual polish, UX and error handling (user decision, M6): **design tokens** as CSS custom properties with an instrument-like identity taken from the game (slate surfaces, signal green as the single accent, green/red/amber outcome colours always with text labels, tabular figures), WCAG AA in both themes; **themes** follow `prefers-color-scheme`, overridable by a header control (System, Light, Dark) stored in `localStorage` (`reflexlab-theme`, display preference only) and applied before the first paint; **one 640 px breakpoint**: two-row header, 4:5 game container on narrow portrait screens capped to the viewport height (16:9 otherwise), compact history table with fewer columns and in-container scrolling only; **accessibility**: skip link, labelled nav, visible focus rings, a title per route, scroll to top on push and replace navigations; **error handling**: an error boundary around the routed content (generic fallback, console-only details, reset on navigation), a Unity load-failure message with Retry through the existing host, and an `expired` reason on `anonymous` after a `401` to a request made while `authenticated`, explained on the login page (never after logout, a startup `401` or a guest; network errors and `5xx` never set `anonymous`); a timing disclaimer on the play page; real Unity loading progress from `onProgress` (indeterminate if none); loading placeholders that reserve the content's space; a README with a Mermaid diagram and screenshots. No new dependencies; Unity, the bridge, D19, D22, D23 (apart from the reason) and D24 unchanged | A CSS framework or UI library; dark-only; System-only themes without a toggle; a stacked-card history on phones; Unity-side text or palette changes; fabricated loading percentages; a `?expired=1` URL flag | The app already had the right behaviour but read like an unstyled document and overflowed on phones. Tokens and one breakpoint fix both with plain CSS. A taller container makes Unity's screen-size-scaled UI readable without a rebuild. A real table keeps its semantics on phones. The `expired` reason in the store needs no URL state and leaves every M4/M5 rule intact. A theme override is a common user expectation and costs one key in `localStorage` with no data in it |
 
 ## 13. Open items
 

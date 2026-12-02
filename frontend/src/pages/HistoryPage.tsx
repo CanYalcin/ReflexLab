@@ -2,8 +2,10 @@ import { Link, useLocation, useSearchParams } from 'react-router'
 
 import { HISTORY_PAGE_SIZE, listSessions, type SessionPage } from '../api/sessions'
 import { useApiResource } from '../api/useApiResource'
+import { HistoryPlaceholder } from '../components/Placeholders'
 import { LoadError, Loading } from '../components/StatusMessages'
-import { formatDateTime, formatMs } from '../format'
+import { formatDateTime, formatMs, formatShortDateTime } from '../format'
+import { usePageTitle } from '../shell/pageTitle'
 
 /** `?page=N`: a positive whole number; anything else resolves to page 1 (D24). */
 function parsePage(value: string | null): number {
@@ -14,6 +16,7 @@ function parsePage(value: string | null): number {
 
 /** `/history` (login required): the caller's saved sessions, newest first, 20 per page. */
 export function HistoryPage() {
+  usePageTitle('History')
   const [searchParams] = useSearchParams()
   const page = parsePage(searchParams.get('page'))
   const offset = (page - 1) * HISTORY_PAGE_SIZE
@@ -24,7 +27,12 @@ export function HistoryPage() {
   return (
     <section className="history">
       <h1>History</h1>
-      {state.status === 'loading' && <Loading />}
+      {state.status === 'loading' && (
+        <>
+          <Loading hidden />
+          <HistoryPlaceholder />
+        </>
+      )}
       {state.status === 'error' && <LoadError what="your history" onRetry={retry} />}
       {state.status === 'ok' && <HistoryContent data={state.data} page={page} />}
     </section>
@@ -55,44 +63,62 @@ function HistoryContent({ data, page }: { data: SessionPage; page: number }) {
   const first = offset + 1
   const last = offset + items.length
 
+  // Narrow screens (D25): a short date, and the false-start and timeout columns hidden by CSS
+  // (those counts stay on the detail page). If the table is still too wide, it scrolls inside its
+  // own focusable region, never the page.
   return (
     <>
-      <table className="data-table history-table">
-        <thead>
-          <tr>
-            <th scope="col">Played</th>
-            <th scope="col">Valid</th>
-            <th scope="col">Best</th>
-            <th scope="col">Average</th>
-            <th scope="col">Too early</th>
-            <th scope="col">Too slow</th>
-          </tr>
-        </thead>
-        <tbody>
-          {items.map((session) => (
-            <tr key={session.id}>
-              <td>
-                <Link to={`/history/${session.id}`} state={backTo}>
-                  {formatDateTime(session.createdAt)}
-                </Link>
-              </td>
-              <td>{session.validCount}/5</td>
-              <td>{formatMs(session.bestMs)}</td>
-              <td>{formatMs(session.averageMs)}</td>
-              <td>{session.falseStartCount}</td>
-              <td>{session.timeoutCount}</td>
+      <div className="table-scroll card" role="region" aria-label="Saved sessions" tabIndex={0}>
+        <table className="data-table history-table">
+          <thead>
+            <tr>
+              <th scope="col">Played</th>
+              <th scope="col" className="num">
+                Valid
+              </th>
+              <th scope="col" className="num">
+                Best
+              </th>
+              <th scope="col" className="num">
+                Average
+              </th>
+              <th scope="col" className="num col-wide">
+                Too early
+              </th>
+              <th scope="col" className="num col-wide">
+                Too slow
+              </th>
             </tr>
-          ))}
-        </tbody>
-      </table>
+          </thead>
+          <tbody>
+            {items.map((session) => (
+              <tr key={session.id}>
+                <td>
+                  <Link to={`/history/${session.id}`} state={backTo}>
+                    <time dateTime={session.createdAt}>
+                      <span className="date-long">{formatDateTime(session.createdAt)}</span>
+                      <span className="date-short">{formatShortDateTime(session.createdAt)}</span>
+                    </time>
+                  </Link>
+                </td>
+                <td className="num">{session.validCount}/5</td>
+                <td className="num">{formatMs(session.bestMs)}</td>
+                <td className="num history-average">{formatMs(session.averageMs)}</td>
+                <td className="num col-wide">{session.falseStartCount}</td>
+                <td className="num col-wide">{session.timeoutCount}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
       <nav className="pagination" aria-label="History pages">
         {page > 1 ? (
           <Link className="button-link" to={`/history?page=${page - 1}`}>
-            Previous
+            <span aria-hidden="true">←</span> Previous
           </Link>
         ) : (
           <span className="button-link disabled" aria-disabled="true">
-            Previous
+            <span aria-hidden="true">←</span> Previous
           </span>
         )}
         <span className="pagination-range">
@@ -100,11 +126,11 @@ function HistoryContent({ data, page }: { data: SessionPage; page: number }) {
         </span>
         {last < total ? (
           <Link className="button-link" to={`/history?page=${page + 1}`}>
-            Next
+            Next <span aria-hidden="true">→</span>
           </Link>
         ) : (
           <span className="button-link disabled" aria-disabled="true">
-            Next
+            Next <span aria-hidden="true">→</span>
           </span>
         )}
       </nav>

@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { createRef, StrictMode } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
@@ -99,11 +99,66 @@ describe('UnityGame', () => {
     expect(instance.SendMessage).toHaveBeenCalledWith('GameBridge', 'StartNewSession')
   })
 
-  it('shows an error when the build fails to load', async () => {
-    host = createUnityHost(vi.fn().mockRejectedValue(new Error('Failed to load /unity/Build/ReflexLab.loader.js')))
+  it('shows a friendly error without the raw message, which goes to the console', async () => {
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const failure = new Error('Failed to load /unity/Build/ReflexLab.loader.js')
+    host = createUnityHost(vi.fn().mockRejectedValue(failure))
 
     render(<UnityGame host={host} onEvent={() => {}} />)
 
-    expect(await screen.findByRole('alert')).toHaveTextContent('Failed to load')
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent("The game couldn't be loaded.")
+    expect(within(alert).getByRole('button', { name: 'Retry' })).toBeInTheDocument()
+    expect(screen.queryByText(/Failed to load|ReflexLab\.loader/)).not.toBeInTheDocument()
+    expect(errors).toHaveBeenCalledWith('[UnityHost] The game failed to load', failure)
+  })
+
+  it('retries on the same canvas, with one instance and one event listener afterwards', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    const instance = fakeInstance()
+    const create = vi.fn().mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce(instance)
+    host = createUnityHost(create)
+    const onEvent = vi.fn()
+
+    render(<UnityGame host={host} onEvent={onEvent} />)
+    const canvas = document.querySelector('canvas')
+    fireEvent.click(await screen.findByRole('button', { name: 'Retry' }))
+
+    await waitFor(() => expect(host.getStatus()).toEqual({ kind: 'running' }))
+    expect(create).toHaveBeenCalledTimes(2)
+    expect(create.mock.calls[1][0]).toBe(canvas) // the same canvas element
+    expect(document.querySelectorAll('canvas')).toHaveLength(1)
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+
+    emit('ready')
+    expect(onEvent).toHaveBeenCalledTimes(1) // exactly one subscription after the retry
+    expect(instance.SendMessage).not.toHaveBeenCalled() // a retry is not a pause or resume
+  })
+
+  it('shows real download progress, then an indeterminate start phase', () => {
+    let report: (progress: number) => void = () => {}
+    host = createUnityHost(
+      vi.fn((_canvas: HTMLCanvasElement, onProgress?: (progress: number) => void) => {
+        report = onProgress ?? (() => {})
+        return new Promise<UnityInstance>(() => {})
+      }),
+    )
+
+    render(<UnityGame host={host} onEvent={() => {}} />)
+
+    // Nothing reported yet: no number, an indeterminate bar.
+    expect(screen.getByRole('status')).toHaveTextContent('Loading the game…')
+    expect(screen.getByRole('progressbar')).not.toHaveAttribute('value')
+    expect(screen.queryByText(/%/)).not.toBeInTheDocument()
+
+    act(() => report(0.45))
+    expect(screen.getByRole('status')).toHaveTextContent('Downloading the game…')
+    expect(screen.getByRole('progressbar', { name: 'Download progress' })).toHaveAttribute('value', '50')
+    expect(screen.getByText('50%')).toBeInTheDocument()
+
+    act(() => report(0.9))
+    expect(screen.getByRole('status')).toHaveTextContent('Starting the game…')
+    expect(screen.getByRole('progressbar')).not.toHaveAttribute('value')
+    expect(screen.queryByText(/%/)).not.toBeInTheDocument()
   })
 })

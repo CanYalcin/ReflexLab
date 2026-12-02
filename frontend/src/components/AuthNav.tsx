@@ -50,8 +50,10 @@ export function AuthNav() {
     case 'authenticated':
       return (
         <div className="auth-nav">
-          <span className="auth-email">{auth.user.email}</span>
-          <button type="button" onClick={() => void logout()}>
+          <span className="auth-email" title={auth.user.email}>
+            {auth.user.email}
+          </span>
+          <button type="button" className="quiet" onClick={() => void logout()}>
             Log out
           </button>
           {logoutError && (

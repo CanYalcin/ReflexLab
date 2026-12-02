@@ -1,12 +1,16 @@
+import type { ReactNode } from 'react'
 import { Link } from 'react-router'
 
 import { getStats, type Stats } from '../api/stats'
 import { useApiResource } from '../api/useApiResource'
 import { authStore, useAuth } from '../auth/authStore'
 import type { FromState } from '../auth/redirect'
+import { MsFigure } from '../components/MsFigure'
+import { DashboardPlaceholder } from '../components/Placeholders'
 import { LoadError, Loading, ServerUnavailable } from '../components/StatusMessages'
 import { TrendChart } from '../components/TrendChart'
-import { formatMs, formatRate } from '../format'
+import { formatRate } from '../format'
+import { usePageTitle } from '../shell/pageTitle'
 
 const BACK_HOME: FromState = { from: '/' }
 
@@ -16,6 +20,7 @@ const BACK_HOME: FromState = { from: '/' }
  */
 export function DashboardPage() {
   const auth = useAuth()
+  usePageTitle(auth.status === 'authenticated' ? 'Dashboard' : null)
 
   switch (auth.status) {
     case 'unknown':
@@ -43,16 +48,16 @@ function GuestIntro() {
   return (
     <section className="dashboard dashboard-guest">
       <h1>Reflex Lab</h1>
-      <p>
+      <p className="lead">
         Test your reaction time: wait for the signal, then click, tap or press Space as fast as you
         can. A session has five attempts.
       </p>
       <p>
-        <Link className="button-link primary" to="/play">
+        <Link className="button-link primary button-large" to="/play">
           Play
         </Link>
       </p>
-      <p>
+      <p className="guest-account">
         <Link to="/login" state={BACK_HOME}>
           Log in
         </Link>{' '}
@@ -72,7 +77,12 @@ function PersonalDashboard() {
   return (
     <section className="dashboard">
       <h1>Dashboard</h1>
-      {state.status === 'loading' && <Loading />}
+      {state.status === 'loading' && (
+        <>
+          <Loading hidden />
+          <DashboardPlaceholder />
+        </>
+      )}
       {state.status === 'error' && <LoadError what="your statistics" onRetry={retry} />}
       {state.status === 'ok' && <StatsView stats={state.data} />}
     </section>
@@ -88,33 +98,46 @@ function StatsView({ stats }: { stats: Stats }) {
     )
   }
 
+  // Reaction times first and larger; counts after them (D25).
   return (
     <>
       <dl className="stat-tiles">
-        <Tile label="Sessions" value={String(stats.sessionCount)} />
-        <Tile label="Best" value={formatMs(stats.bestMs)} />
-        <Tile label="Average" value={formatMs(stats.averageMs)} />
-        <Tile label="Median" value={formatMs(stats.medianMs)} />
-        <Tile label="Valid rate" value={formatRate(stats.validCount, stats.attemptCount)} />
+        <Tile label="Best" time>
+          <MsFigure value={stats.bestMs} />
+        </Tile>
+        <Tile label="Average" time>
+          <MsFigure value={stats.averageMs} />
+        </Tile>
+        <Tile label="Median" time>
+          <MsFigure value={stats.medianMs} />
+        </Tile>
+        <Tile label="Sessions">{stats.sessionCount}</Tile>
+        <Tile label="Valid rate">{formatRate(stats.validCount, stats.attemptCount)}</Tile>
       </dl>
       <p className="outcome-counts">
-        {stats.validCount} valid · {stats.falseStartCount} too early · {stats.timeoutCount} too slow
-        (of {stats.attemptCount} attempts)
+        <span className="outcome outcome-valid">{stats.validCount} valid</span>
+        <span className="outcome outcome-false-start">{stats.falseStartCount} too early</span>
+        <span className="outcome outcome-timeout">{stats.timeoutCount} too slow</span>
+        <span className="outcome-total">of {stats.attemptCount} attempts</span>
       </p>
-      <h2>Trend</h2>
-      <TrendChart sessions={stats.recentSessions} />
+      <section className="card trend-card" aria-labelledby="trend-heading">
+        <h2 id="trend-heading">Trend</h2>
+        <TrendChart sessions={stats.recentSessions} />
+      </section>
       <p>
-        <Link to="/history">View your history</Link>
+        <Link className="button-link" to="/history">
+          View your history
+        </Link>
       </p>
     </>
   )
 }
 
-function Tile({ label, value }: { label: string; value: string }) {
+function Tile({ label, time = false, children }: { label: string; time?: boolean; children: ReactNode }) {
   return (
-    <div className="stat-tile">
+    <div className={time ? 'stat-tile stat-tile-time' : 'stat-tile'}>
       <dt>{label}</dt>
-      <dd>{value}</dd>
+      <dd>{children}</dd>
     </div>
   )
 }

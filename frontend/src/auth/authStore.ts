@@ -10,8 +10,12 @@ import { ApiError } from '../api/client'
 export type AuthState =
   /** GET /api/auth/me has not answered yet. */
   | { status: 'unknown' }
-  /** A genuine 401: not logged in. */
-  | { status: 'anonymous' }
+  /**
+   * A genuine 401: not logged in. `reason: 'expired'` (D25) marks a session that ended while the
+   * user was logged in (a 401 to a request made while authenticated), so the login page can say
+   * so. A startup 401, a guest and a deliberate logout carry no reason.
+   */
+  | { status: 'anonymous'; reason?: 'expired' }
   | { status: 'authenticated'; user: User }
   /** /me failed with a network error, timeout or 5xx. Never treated as anonymous. */
   | { status: 'unavailable' }
@@ -81,9 +85,9 @@ export function createAuthStore(api: AuthApi = authApi) {
       set({ status: 'anonymous' })
     },
 
-    /** An API call answered 401: the cookie expired or is gone. */
+    /** An API call made while logged in answered 401: the session expired or the cookie is gone. */
     markAnonymous(): void {
-      if (state.status === 'authenticated') set({ status: 'anonymous' })
+      if (state.status === 'authenticated') set({ status: 'anonymous', reason: 'expired' })
     },
   }
 }

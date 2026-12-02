@@ -131,6 +131,8 @@ export function createUnityHost(create: CreateUnity = createUnity) {
     } catch (error) {
       if (token !== generation) return
       creation = null // the next attach retries
+      // Details stay in the console; the page shows a friendly message with Retry (D25).
+      console.error('[UnityHost] The game failed to load', error)
       setStatus({ kind: 'error', message: error instanceof Error ? error.message : String(error) })
     }
   }

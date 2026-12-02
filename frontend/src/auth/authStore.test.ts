@@ -131,6 +131,23 @@ describe('auth store', () => {
 
     await store.login(credentials)
     store.markAnonymous()
+    expect(store.getState()).toEqual({ status: 'anonymous', reason: 'expired' })
+  })
+
+  it('marks only a session that ended while logged in as expired (D25)', async () => {
+    const store = createAuthStore(fakeApi({ me: vi.fn().mockRejectedValue(new ApiError(401, null)) }))
+    await store.load()
+    expect(store.getState()).toEqual({ status: 'anonymous' }) // startup 401: no reason
+    store.markAnonymous()
+    expect(store.getState()).toEqual({ status: 'anonymous' }) // a guest stays a plain guest
+
+    await store.login(credentials)
+    store.markAnonymous()
+    expect(store.getState()).toEqual({ status: 'anonymous', reason: 'expired' })
+
+    await store.login(credentials) // the next login clears it
+    expect(store.getState()).toEqual({ status: 'authenticated', user: ADA })
+    await store.logout() // a deliberate logout has no reason
     expect(store.getState()).toEqual({ status: 'anonymous' })
   })
 })

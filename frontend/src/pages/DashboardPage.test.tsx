@@ -60,7 +60,8 @@ describe('dashboard', () => {
     stubApi({ 'GET /api/auth/me': () => json(200, ADA), 'GET /api/stats/me': () => json(200, stats) })
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
 
-    expect(await screen.findByText('247.3 ms')).toBeInTheDocument()
+    expect(await screen.findByText('Average')).toBeInTheDocument()
+    expect(screen.getByText('Average').nextElementSibling).toHaveTextContent('247.3 ms')
   })
 
   it('shows the statistics tiles, outcome counts, trend and history link', async () => {
@@ -76,9 +77,34 @@ describe('dashboard', () => {
     expect(tile('Average')).toBe('247.3 ms')
     expect(tile('Median')).toBe('244 ms')
     expect(tile('Valid rate')).toBe('85%') // 51 / 60
-    expect(screen.getByText(/51 valid · 6 too early · 3 too slow/)).toBeInTheDocument()
+    const counts = screen.getByText('51 valid').parentElement!
+    expect(Array.from(counts.children).map((chip) => [chip.textContent, chip.className])).toEqual([
+      ['51 valid', 'outcome outcome-valid'],
+      ['6 too early', 'outcome outcome-false-start'],
+      ['3 too slow', 'outcome outcome-timeout'],
+      ['of 60 attempts', 'outcome-total'],
+    ])
     expect(screen.getByRole('img', { name: /last 3 sessions/ })).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'View your history' })).toHaveAttribute('href', '/history')
+  })
+
+  it('leads with the reaction-time tiles, as figures with a separate unit', async () => {
+    await setAuth('authenticated')
+    stubApi({ 'GET /api/stats/me': () => json(200, stats) })
+    const { container } = renderDashboard()
+
+    await screen.findByText('Best')
+    const tiles = Array.from(container.querySelectorAll('.stat-tile'))
+    expect(tiles.map((tile) => tile.querySelector('dt')?.textContent)).toEqual([
+      'Best',
+      'Average',
+      'Median',
+      'Sessions',
+      'Valid rate',
+    ])
+    expect(tiles.map((tile) => tile.classList.contains('stat-tile-time'))).toEqual([true, true, true, false, false])
+    expect(tiles[0].querySelector('.stat-unit')).toHaveTextContent('ms')
+    expect(screen.getByRole('region', { name: 'Trend' })).toContainElement(screen.getByRole('img', { name: /last 3 sessions/ }))
   })
 
   it('shows dashes for statistics without valid attempts', async () => {
@@ -125,6 +151,19 @@ describe('dashboard', () => {
     renderDashboard()
 
     expect(await screen.findByRole('link', { name: 'Play your first game' })).toHaveAttribute('href', '/play')
+  })
+
+  it('reserves the tiles and the trend card while the statistics load (N2)', async () => {
+    await setAuth('authenticated')
+    stubApi({ 'GET /api/stats/me': () => new Promise<Response>(() => {}) })
+    const { container } = renderDashboard()
+
+    expect(await screen.findByRole('status')).toHaveTextContent('Loading…')
+    const placeholder = container.querySelector('.dashboard > [aria-hidden="true"]')!
+    expect(placeholder.querySelectorAll('.stat-tile')).toHaveLength(5)
+    expect(placeholder.querySelectorAll('.stat-tile-time')).toHaveLength(3)
+    expect(placeholder.querySelector('.trend-card .placeholder-block')).toHaveStyle({ height: '200px' })
+    expect(screen.queryByText('Sessions')).not.toBeInTheDocument() // no labels or values to mistake for data
   })
 
   it('shows an error with a retry', async () => {

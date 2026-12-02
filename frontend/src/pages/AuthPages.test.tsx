@@ -213,3 +213,49 @@ describe('header auth area', () => {
     expect(await screen.findByText('ada@example.com')).toBeInTheDocument()
   })
 })
+
+describe('session-expired notice (D25)', () => {
+  const NOTICE = 'Your session has expired. Log in again to continue.'
+
+  it('explains an expired session on the login page, and the next login clears it', async () => {
+    await resetAuth(200)
+    authStore.markAnonymous() // a request made while logged in answered 401
+    renderAt({ pathname: '/login', state: { from: '/history' } })
+
+    expect(screen.getByRole('status')).toHaveTextContent(NOTICE)
+
+    stubApi({ 'POST /api/auth/login': () => json(200, ADA) })
+    fill('Email', 'ada@example.com')
+    fill('Password', 'correct horse battery')
+    fireEvent.click(screen.getByRole('button', { name: 'Log in' }))
+
+    expect(await screen.findByRole('heading', { name: 'History' })).toBeInTheDocument()
+    expect(authStore.getState()).toEqual({ status: 'authenticated', user: ADA })
+  })
+
+  it('is not shown on the register page', async () => {
+    await resetAuth(200)
+    authStore.markAnonymous()
+    renderAt('/register')
+
+    expect(screen.queryByText(NOTICE)).not.toBeInTheDocument()
+  })
+
+  it('is not shown after a startup 401 (a guest or a cookie that was already gone)', () => {
+    renderAt('/login') // beforeEach: /api/auth/me answered 401
+
+    expect(screen.queryByText(NOTICE)).not.toBeInTheDocument()
+  })
+
+  it('is not shown after a deliberate logout', async () => {
+    await resetAuth(200)
+    stubApi({ 'POST /api/auth/logout': () => json(204, null) })
+    renderAt('/history')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Log out' }))
+    fireEvent.click(await screen.findByRole('link', { name: 'Log in' }))
+
+    expect(await screen.findByRole('heading', { name: 'Log in' })).toBeInTheDocument()
+    expect(screen.queryByText(NOTICE)).not.toBeInTheDocument()
+  })
+})

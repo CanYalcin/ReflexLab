@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router'
 import { describe, expect, it, vi } from 'vitest'
 
@@ -160,5 +160,65 @@ describe('play page', () => {
 
     expect(await screen.findByRole('alert')).toHaveTextContent('invalid result')
     expect(screen.getByRole('button', { name: 'Play again' })).toBeInTheDocument()
+  })
+
+  it('shows the timing disclaimer below the game', () => {
+    setup()
+    expect(screen.getByText(/measured with your browser's clock/)).toHaveTextContent('not laboratory-grade')
+  })
+
+  it('keeps the timing disclaimer while a restored result hides the game', () => {
+    setup({ auth: { status: 'anonymous' }, stored: stored({ ownerId: null }) })
+    expect(screen.getByText(/measured with your browser's clock/)).toBeInTheDocument()
+  })
+
+  it('presents the result as figures and labelled outcome chips', async () => {
+    const mixed = {
+      schemaVersion: 1,
+      attempts: [
+        { index: 1, outcome: 'valid', reactionMs: 241, delayMs: 2310 },
+        { index: 2, outcome: 'false_start', reactionMs: null, delayMs: 1875 },
+        { index: 3, outcome: 'valid', reactionMs: 263, delayMs: 3120 },
+        { index: 4, outcome: 'timeout', reactionMs: null, delayMs: 1450 },
+        { index: 5, outcome: 'valid', reactionMs: 228, delayMs: 2790 },
+      ],
+    }
+    const { emit } = setup()
+    emit({ type: 'sessionCompleted', payload: mixed })
+
+    const card = await screen.findByRole('region', { name: 'Session result' })
+    const figure = (term: string) => within(card).getByText(term, { selector: 'dt' }).nextElementSibling
+    expect(figure('Average')).toHaveTextContent('244 ms')
+    expect(figure('Best')).toHaveTextContent('228 ms')
+    expect(figure('Valid')).toHaveTextContent('3/5')
+
+    const chips = Array.from(card.querySelectorAll('.outcome'))
+    expect(chips.map((chip) => [chip.textContent, chip.className])).toEqual([
+      ['Valid', 'outcome outcome-valid'],
+      ['Too early', 'outcome outcome-false-start'],
+      ['Valid', 'outcome outcome-valid'],
+      ['Too slow', 'outcome outcome-timeout'],
+      ['Valid', 'outcome outcome-valid'],
+    ])
+  })
+
+  it('says when no reaction was valid', async () => {
+    const { emit } = setup()
+    const timeouts = [1, 2, 3, 4, 5].map((index) => ({ index, outcome: 'timeout', reactionMs: null, delayMs: 1500 }))
+    emit({ type: 'sessionCompleted', payload: { schemaVersion: 1, attempts: timeouts } })
+
+    expect(await screen.findByText('No valid reactions this time.')).toBeInTheDocument()
+  })
+
+  it.each([
+    ['saving', () => new Promise<SubmitOutcome>(() => {}), 'save-saving', 'status'],
+    ['saved', async (): Promise<SubmitOutcome> => ({ kind: 'saved' }), 'save-saved', 'status'],
+    ['rejected', async (): Promise<SubmitOutcome> => ({ kind: 'rejected', status: 422 }), 'save-rejected', 'alert'],
+  ] as const)('marks the %s state for styling and assistive technology', async (_label, submit, className, role) => {
+    const { emit } = setup({ submit })
+    emit({ type: 'sessionCompleted', payload: result })
+
+    await waitFor(() => expect(status()).toHaveClass('save-status', className))
+    expect(status()).toHaveAttribute('role', role)
   })
 })
