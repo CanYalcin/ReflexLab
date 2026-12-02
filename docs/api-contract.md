@@ -46,6 +46,12 @@ Validation errors (`422`) use FastAPI's list form, limited to `loc`, `msg` and `
 | 422 | Schema validation failed |
 | 503 | Not ready: database unreachable (`/api/health` readiness check) |
 
+**Client handling (M6, D25).** The status codes and bodies above are unchanged; this describes only how the React client presents them.
+
+- The client never displays a server `detail` string verbatim. It maps statuses to its own messages; for `422` it reads only the field name from `loc`.
+- A `401` on a request made while the user was logged in is shown as an expired session on the login page. A `401` from the startup `GET /api/auth/me` is shown as a normal logged-out state.
+- Network errors, timeouts and `5xx` never log the user out on the client: `GET /api/auth/me` leads to the "can't reach the server" state, and data requests to an error with Retry.
+
 ## 2. Authentication cookie
 
 ```text
@@ -302,6 +308,8 @@ canvas.dispatchEvent(new CustomEvent("reflexlab", {
 | `unityInstance.SendMessage("GameBridge", "ResumeGame")` | The game is shown again. Unity restores input and frame rate and restarts the discarded attempt with a new delay. Idempotent. |
 
 React sends `PauseGame` and `ResumeGame` from the page-lifetime host only; page components never call them directly (architecture §4, item 7).
+
+M6 adds no message or event. The game container's responsive shape (D25) is set by React; Unity's canvas follows its container size, so the contract and the persistent instance (D19) are unchanged.
 
 There are no other events. The M1 spike's diagnostic events (`probeSample`, `attemptDiscarded`, `attemptRestarted`) were removed in M3. Development builds log state transitions to the browser console instead; those logs are not part of this contract.
 
