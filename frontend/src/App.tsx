@@ -27,7 +27,7 @@ export function App() {
       </a>
       <ScrollToTop />
       <header className="app-header">
-        <span className="brand">Reflex Lab</span>
+        <span className="brand">ReflexTest</span>
         <nav aria-label="Main">
           <NavLink to="/" end>
             Dashboard

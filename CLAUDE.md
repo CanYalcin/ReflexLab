@@ -19,7 +19,7 @@ Read before working on a feature:
 | M4 Sessions end to end | ✅ Merged (PR #5 design, PR #6 code) |
 | M5 Statistics and history | ✅ Merged (PR #7 design, PR #8 code) |
 | M6 Visual polish, UX and error handling | ✅ Merged (PR #9 design, PR #10 code) |
-| **M7 Deployment** | **Stage 1 merged (PR #11); stage 2 (backend production preparation) implemented on `m7/backend-production-prep`, awaiting review; nothing deployed or created yet** ([plan](docs/development-plan.md#m7-deployment-day-10)) |
+| **M7 Deployment** | **Stages 1–2 merged (PR #11, #12); stage 3 (frontend and Cloudflare Worker preparation, D27) implemented on `m7/frontend-edge-prep`, awaiting review; nothing deployed or created yet** ([plan](docs/development-plan.md#m7-deployment-day-10)) |
 
 ## Essentials (details in the linked docs)
 
@@ -48,12 +48,20 @@ Read before working on a feature:
   - An error boundary with a generic fallback (`src/shell/`); Unity's real download progress and a load-failure Retry; a timing disclaimer on the play page; static loading placeholders that reserve the content's space.
   - An `expired` reason on `anonymous` after a `401` to a request made while logged in, explained on the login page. Never after logout or a startup `401`; network errors and `5xx` never log out.
   - Unity, the bridge, D19, D22, D23 (apart from that reason) and D24 are unchanged. The portfolio README links its screenshots from `docs/screenshots/` ([plan](docs/development-plan.md#m6-visual-polish-ux-and-error-handling-day-9)).
-- **M7 deployment architecture (D26, accepted; implementation not started):**
-  - One public origin, `https://reflexlab.canyalcin.work`: Cloudflare Pages serves React and the Unity production build; a Pages Function proxies only `/api/*` to FastAPI on Render Free (existing Dockerfile, Frankfurt); Neon Free PostgreSQL (Frankfurt, direct endpoint, TLS). The cookie, SameSite, Path, Secure and Origin model stays as it is; no `api.` subdomain, no CORS.
+- **Naming (D27):** the public product is **ReflexTest** (`https://reflextest.canyalcin.work`, Worker `reflextest`). The repository, codebase, Unity project and Product Name, and internal identifiers (storage keys, the `reflexlab` bridge event, `X-ReflexLab-*` headers, the `reflexlab_token` cookie, Unity file names and cache namespace) stay **ReflexLab**. Never rename them globally; only user-facing branding says ReflexTest.
+- **M7 deployment architecture (D26 with D27, accepted; stages 2–3 implemented, nothing deployed):**
+  - One public origin, `https://reflextest.canyalcin.work`: one Cloudflare Worker with Workers Static Assets serves React and the Unity production build, and runs code only for `/api` and `/api/*`, proxying them to FastAPI on Render Free (existing Dockerfile, Frankfurt); Neon Free PostgreSQL (Frankfurt, direct endpoint, TLS). The cookie, SameSite, Path, Secure and Origin model stays as it is; no `api.` subdomain, no CORS. D27 replaced D26's Cloudflare Pages part; the domain is a Workers Custom Domain on the existing Cloudflare zone (registered through Cloudflare Registrar).
   - Unity production builds are made locally, published as GitHub Release assets and pinned in the repository (tag, SHA-256); a GitHub Actions workflow verifies them and deploys with Wrangler. Unity binaries are never committed.
   - Backend side done in stage 2 (tested, not deployed): the container listens on `${PORT:-8000}`; `GET /api/health/live` without database access; API docs off in production by default (`API_DOCS_ENABLED`); a 10 s Neon connect timeout; at most 2 Argon2 operations at once (`503` + `Retry-After` when busy); the proxy secret (`PROXY_AUTH_SECRET`, header `X-ReflexLab-Proxy-Secret`, required in production) and rate limiting for login and registration keyed by `X-ReflexLab-Client-IP`, trusted only after the secret check ([architecture §6](docs/architecture.md#6-authentication-and-security)).
-  - Still open: the Pages Function (it must send both proxy headers), migrations at startup (`alembic upgrade head`, proposed; not in the container command), the production CSP, Render measurements. Migrations stay backward-compatible only, with a Neon snapshot first.
-  - Production starts with an empty database; local data and Docker volumes are never migrated or touched. Free-tier limits (snapshot of 2026-12-02) and open items: [architecture §11](docs/architecture.md#11-deployment-d26-accepted-2026-12-02-implementation-in-m7).
+  - Frontend and edge side done in stage 3 (tested locally, not deployed):
+    - the Worker `frontend/edge/worker.ts` with the proxy `frontend/edge/apiProxy.ts`: fixed upstream `API_ORIGIN` (a `wrangler.jsonc` variable), secret `PROXY_AUTH_SECRET` (a Worker secret, never in a file), both proxy headers set by the proxy, every `Set-Cookie` kept, manual redirects, `no-store`, generic errors;
+    - `frontend/wrangler.jsonc`: Static Assets from `dist/`, SPA fallback, `run_worker_first` `/api` and `/api/*`, production without workers.dev and Version URLs, a separate preview Worker `reflextest-preview` (own variables, secrets and backend);
+    - `public/_headers` (security headers, a hash-based CSP, caching, Unity Brotli), mirrored for Worker responses by `edge/staticHeaders.ts`; `wrangler.jsonc`, the headers, the CSP hash, Unity names and output leaks are checked after every `vite build` by `frontend/deploy/workerConfig.ts`;
+    - `VITE_UNITY_BUILD` (`development` default, `production` = `.br` names) in `src/game/unityBuild.ts`;
+    - cold-start, `429` and `503` messages, a 60 s login check.
+  - Still open: deployment tooling (M7.4, including Wrangler itself), migrations at startup (`alembic upgrade head`, proposed; not in the container command), the preview Worker checks (Unity `Content-Encoding`, CSP, `CF-Connecting-IP`, SPA deep links), Render measurements. Migrations stay backward-compatible only, with a Neon snapshot first.
+  - Preview (D27, approved 2026-12-02): **temporary and fully isolated**. The Worker `reflextest-preview`, a separate Render Free service and a Neon **schema-only root branch** `preview` (Beta in Neon's docs as of 2026-12-02: source schema, no rows, no parent, no shared history; Free: at most 3 root branches and 1 GB per project, compute shared project-wide), each with its own `API_ORIGIN`, `PROXY_AUTH_SECRET`, `JWT_SECRET` and `DATABASE_URL`. **The preview uses its own dedicated Postgres role and password**, created on the `preview` branch: new branches take over the source's roles and passwords, so never reuse production credentials, and never change production's roles or passwords. In the Neon Console, turn off the pre-selected 1-day branch auto-delete. Never let it read production secrets or the production database; never migrate preview data. Lifecycle: create at the preview stage, run the acceptance tests, set up production and smoke-test it, then delete the preview Worker, service and branch and reset `env.preview.vars.API_ORIGIN` to empty. **Never delete a preview resource before its acceptance tests are done and production has passed its initial smoke tests.** Quotas are shared: Neon's 100 CU-hours and 1 GB per project (a branch has no own quota; exhaustion may suspend production), Render's 750 instance hours per workspace, the account's Workers requests ([architecture §11](docs/architecture.md#11-deployment-d26-and-d27-accepted-2026-12-02-implementation-in-m7)).
+  - Production starts with an empty database; local data and Docker volumes are never migrated or touched. Free-tier limits (snapshot of 2026-12-02) and open items: [architecture §11](docs/architecture.md#11-deployment-d26-and-d27-accepted-2026-12-02-implementation-in-m7).
 
 ## Technology stack (exact versions in the lockfiles)
 
@@ -62,7 +70,7 @@ Read before working on a feature:
 | Unity | 6.3 LTS `6000.3.11f1`, Built-in RP, Input System 1.19, uGUI/TextMeshPro 2.0, Test Framework 1.6, WebGL target |
 | Frontend | React 19.3, react-router 8.5, Vite 8.4, TypeScript 7.0 (native compiler), Vitest 5.1, Testing Library, oxlint 1.96; Node 24 |
 | Backend | Python 3.13 (uv 0.11.2), FastAPI 0.165 / Starlette 1.10, Pydantic 2.14, SQLAlchemy 2.1 (sync) + psycopg 3.3, Alembic 1.20, PyJWT 2.15, pwdlib 0.4 (Argon2), pytest 9.2, ruff 0.17 |
-| Data and infra | PostgreSQL 17 (Docker Compose locally), GitHub Actions CI on `ubuntu-latest`; planned deployment (D26, M7): Cloudflare Pages + Pages Functions, Render Free, Neon Free |
+| Data and infra | PostgreSQL 17 (Docker Compose locally), GitHub Actions CI on `ubuntu-latest`; planned deployment (D26, D27, M7): Cloudflare Workers + Static Assets, Render Free, Neon Free |
 
 ## Repository layout
 
@@ -73,7 +81,9 @@ frontend/         React + TypeScript + Vite; src/game/ holds the Unity host, loa
                   endpoints and data-loading hook; src/pages/ dashboard, history, detail, play, auth;
                   src/components/ shared UI; src/shell/ error boundary, page titles, scroll reset;
                   src/theme/ the theme store; src/index.css the design tokens and all styles;
-                  Unity build is served from public/unity/Build/ (git-ignored)
+                  Unity build is served from public/unity/Build/ (git-ignored);
+                  edge/ the Cloudflare Worker, its API proxy and their tests; wrangler.jsonc its
+                  configuration; deploy/ the build checks; public/_headers the static headers
 ReflexLabUnity/   Unity project: Assets/_Project/{Scripts/Core, Scripts/Runtime, Scripts/Tests/EditMode,
                   Scenes/Game.unity, Plugins/WebGL}; Assets/TextMesh Pro/ (vendor resources)
 infrastructure/   Local Postgres init script
@@ -124,6 +134,7 @@ WebGL Development Builds are made from the Editor (Build Profiles, or `BuildPipe
 ```bash
 npm ci
 npm run dev                       # http://localhost:5173, proxies /api to 127.0.0.1:8000
+                                  # (loads the Development Build; VITE_UNITY_BUILD unset)
 npm run lint                      # oxlint, warnings fail
 npm run typecheck                 # tsc -b (TypeScript 7)
 npm test                          # vitest run
@@ -142,6 +153,7 @@ npm run build
 - **Auth locally:** `JWT_SECRET` is optional in development. Without it the API uses a random per-process secret, so sessions end whenever the API reloads; set it in `.env` to keep them. Production refuses to start without a 32+ character secret and `COOKIE_SECURE=true`.
 - **Manual API calls** (curl and the like) must send `Origin: http://localhost:5173` on POST requests, or they get 403.
 - Open the app at `http://localhost:5173`. That is the origin the API allows; `127.0.0.1:5173` would fail the Origin check on POSTs.
+- **`VITE_UNITY_BUILD=production npm run build` fails locally on purpose** while `public/unity/Build/` holds only the Development Build: the build check refuses output whose Unity files do not match the selected build. Production files come from the pinned GitHub Release (M7.4); never copy them into `public/unity/Build/`.
 - **Claude Code's internal shell only.** If Vitest reports "failed to find the current suite", the shell inherited a lowercase drive letter (`c:\`) from the VS Code extension host, and Vitest loads itself twice. Run `cd "$(pwd -W)"` first.
   - Real terminals are not affected. Git Bash (login, non-login or interactive) and PowerShell all normalize to `C:\`, even when started in `c:\` (verified 2026-12-01).
 - **Unity MCP drops during domain reloads** (after script changes, asset refreshes or entering Play Mode). Wait with `unity status --until-ready`, then retry. MCP refuses APIs that can open dialogs (e.g. `AssetDatabase.DeleteAsset`); use the CLI's `unity command asset delete --confirm true` instead.
@@ -151,7 +163,7 @@ npm run build
 | Suite | Command | Expected (after M7 stage 2) |
 |---|---|---|
 | Backend | `cd backend && uv run ruff check . && uv run ruff format --check . && uv run pytest` | ruff clean, **265 passed** |
-| Frontend | `cd frontend && npm run lint && npm run typecheck && npm test && npm run build` | clean, **296 passed** (23 files) |
+| Frontend | `cd frontend && npm run lint && npm run typecheck && npm test && npm run build` | clean, **552 passed** (31 files); the build ends with `[worker-checks] OK` |
 | Unity | `unity command test run --mode EditMode ...` (Editor open) | **37 passed** (ReactionTest 32, serializer 5) |
 | WebGL | Development Build of `Assets/_Project/Scenes/Game.unity` | succeeds with 0 warnings |
 | Git | `git diff --cached --check` after staging | clean |
@@ -184,7 +196,7 @@ CI (`.github/workflows/ci.yml`) runs the backend and frontend suites on every pu
 
 - **Zero cost.** Never purchase anything or create billable cloud resources. Any provider account, service, DNS record or other external resource (Cloudflare, Render, Neon, AWS or any other) requires the user's explicit approval first.
   - No payment method on any provider and no plan upgrade without approval (D26).
-  - If a free service's pricing or usage policy changes (Cloudflare Pages, Render, Neon, GitHub Releases or Actions), or a deployment would incur a cost, stop and ask.
+  - If a free service's pricing or usage policy changes (Cloudflare Workers, Render, Neon, GitHub Releases or Actions), or a deployment would incur a cost, stop and ask.
   - Never switch automatically to a potentially paid alternative. (D16's GHCR rule is superseded by D26, but this principle stays.)
 - **Unity packages.** Do not add, remove or modify packages without explicit approval and a dependency audit. Keep `com.unity.ai.assistant` (MCP), `com.unity.pipeline` (CLI) and the whole `com.unity.feature.2d` bundle (D21). Inventory: [architecture.md §3](docs/architecture.md#3-unity-game-reflexlabunity).
 - **Unity WebGL settings.** Do not change compression, decompression fallback, file-name hashing, splash screen or other Player/Project Settings without approval. Development Builds for local integration work; production builds (Brotli, saved settings) only for deployment (D26).

@@ -8,4 +8,5 @@ afterEach(() => {
 })
 
 // jsdom does not implement scrolling; the app scrolls to the top on navigation (ScrollToTop).
-window.scrollTo = () => {}
+// Test files for the Cloudflare Worker and the deployment checks run in Node, without a window.
+if (typeof window !== 'undefined') window.scrollTo = () => {}

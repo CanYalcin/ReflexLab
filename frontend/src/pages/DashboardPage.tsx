@@ -7,7 +7,7 @@ import { authStore, useAuth } from '../auth/authStore'
 import type { FromState } from '../auth/redirect'
 import { MsFigure } from '../components/MsFigure'
 import { DashboardPlaceholder } from '../components/Placeholders'
-import { LoadError, Loading, ServerUnavailable } from '../components/StatusMessages'
+import { CheckingLogin, LoadError, Loading, ServerUnavailable } from '../components/StatusMessages'
 import { TrendChart } from '../components/TrendChart'
 import { formatRate } from '../format'
 import { usePageTitle } from '../shell/pageTitle'
@@ -26,14 +26,21 @@ export function DashboardPage() {
     case 'unknown':
       return (
         <section className="dashboard">
-          <h1>Reflex Lab</h1>
-          <Loading>Checking your login…</Loading>
+          <h1>ReflexTest</h1>
+          {/* The game itself needs no server: guests can play while the API wakes up (D22, D26). */}
+          <CheckingLogin
+            whileWaiting={
+              <p>
+                You can already <Link to="/play">play</Link> while you wait.
+              </p>
+            }
+          />
         </section>
       )
     case 'unavailable':
       return (
         <section className="dashboard">
-          <h1>Reflex Lab</h1>
+          <h1>ReflexTest</h1>
           <ServerUnavailable onRetry={() => void authStore.load()} />
         </section>
       )
@@ -47,7 +54,7 @@ export function DashboardPage() {
 function GuestIntro() {
   return (
     <section className="dashboard dashboard-guest">
-      <h1>Reflex Lab</h1>
+      <h1>ReflexTest</h1>
       <p className="lead">
         Test your reaction time: wait for the signal, then click, tap or press Space as fast as you
         can. A session has five attempts.

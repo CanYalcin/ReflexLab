@@ -129,6 +129,7 @@ describe('play page', () => {
     [409, 'belongs to another account', false],
     [422, 'rejected this result as invalid', false],
     [403, 'origin check', true],
+    [429, 'Too many requests right now', true],
     [404, 'unexpected answer (HTTP 404)', true],
   ])('explains a rejected %i (Retry offered: %s)', (code, text, retry) => {
     setup({ stored: stored({ state: 'rejected', status: code }) })
@@ -142,8 +143,18 @@ describe('play page', () => {
     setup({ auth: { status: 'unavailable' }, stored: stored() })
 
     expect(status()).toHaveTextContent("Can't reach the server")
+    expect(status()).toHaveTextContent('starting up after a period of inactivity')
     expect(screen.queryByRole('link', { name: 'Log in' })).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument()
+  })
+
+  it('explains that the login check before saving can take up to a minute', () => {
+    setup({ auth: { status: 'unknown' }, stored: stored() })
+
+    expect(status()).toHaveTextContent('Checking your login before saving…')
+    expect(status()).toHaveTextContent('up to a minute')
+    // Nothing is offered that could drop or resend the result while waiting.
+    expect(screen.queryByRole('button', { name: 'Retry' })).not.toBeInTheDocument()
   })
 
   it('says when a result belongs to another account', () => {

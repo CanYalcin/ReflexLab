@@ -18,7 +18,7 @@ Reflex Lab is a minimal browser-based reaction time test. It is a portfolio proj
 ## 2. System overview
 
 ```text
-        Browser — single origin (https://reflexlab.canyalcin.work, planned / http://localhost:5173)
+        Browser — single origin (https://reflextest.canyalcin.work, planned / http://localhost:5173)
  ┌─────────────────────────────────────────────────────────────────────────┐
  │  React app (Vite, TypeScript)                                           │
  │   ├─ pages: login, register, play, dashboard, history, session detail   │
@@ -35,7 +35,7 @@ Reflex Lab is a minimal browser-based reaction time test. It is a portfolio proj
 | FastAPI | Auth, validation, persistence, statistics queries | Rendering, game logic |
 | PostgreSQL | Users, sessions, attempts | — |
 
-**Single origin.** In development, Vite proxies `/api` to the backend. In production (D26, being implemented in M7), Cloudflare Pages serves the static frontend and the Unity build, and a Pages Function proxies `/api` to the API on Render (section 11). This means:
+**Single origin.** In development, Vite proxies `/api` to the backend. In production (D26, D27; being implemented in M7), Cloudflare Workers Static Assets serves the static frontend and the Unity build, and the Worker proxies `/api` to the API on Render (section 11). This means:
 
 - No CORS configuration.
 - The auth cookie works without cross-site settings.
@@ -119,6 +119,7 @@ The exact message contract is in [api-contract.md §6](api-contract.md#6-unity--
 4. **Editor parity.** In the Editor, `EditorEventSink` logs the same JSON to the console. jslib calls are compiled only under `UNITY_WEBGL && !UNITY_EDITOR`.
 5. **Own loader and host, no `react-unity-webgl`.** About 250 lines in total:
    - `unityLoader.ts` injects `*.loader.js` once and calls `createUnityInstance`;
+   - `unityBuild.ts` (M7.3) is the only place that knows the build's file names, for the development and the production build;
    - `unityHost.ts` owns the single canvas and instance for the page lifetime (item 7);
    - `UnityGame.tsx` only attaches and detaches the host.
 
@@ -141,6 +142,10 @@ The exact message contract is in [api-contract.md §6](api-contract.md#6-unity--
 - **Local integration work:** Development Builds. Compression settings are left unchanged (Brotli, no decompression fallback).
   - M1 spike: Unity writes Development Builds uncompressed regardless of that setting, so the Vite dev server serves them without extra headers.
 - **Production (D26):** a production build with the saved settings, so Brotli-compressed `.br` files that need `Content-Encoding: br` and the right `Content-Type`. Measured in the M7 preflight: 8.82 MiB of game files, the largest 6.55 MiB (section 11). Brotli is decided; whether Cloudflare Pages actually delivers those headers is still open until the preview deployment is tested (section 13).
+- **Which build the frontend loads (M7.3):** fixed at build time by `VITE_UNITY_BUILD`, resolved in `src/game/unityBuild.ts`:
+  - unset or `development` (the default for `npm run dev`, `npm test` and a plain `npm run build`): `ReflexLab.loader.js`, `.data`, `.framework.js`, `.wasm`;
+  - `production` (the deployment build, M7.4): the same loader name plus `ReflexLab.data.br`, `.framework.js.br`, `.wasm.br`;
+  - any other value stops `vite`, `vite build` and the tests with an error, and after every `vite build` a check fails if the output holds Unity files that do not match the selected build (for example a production build next to only the Development Build). An output without Unity files (CI) only gets a note naming the files the deployment must add.
 - **Location:** only the `Build/` folder of the output is copied to `frontend/public/unity/Build/` for local development. Build names are stable (`webGLNameFilesAsHashes: 0`) and follow the output folder's name.
 - **Git:** `Build/` stays git-ignored. Production builds are distributed as GitHub Release assets, pinned by tag and checksums in the repository, and are not committed (D26 replaces D11's plan to commit them).
   - CI does not build Unity: licence activation in CI (GameCI) costs more effort than it saves for a game that rarely changes.
@@ -210,7 +215,7 @@ Results are best read as relative values. Comparisons within one user's history 
 
 - **Applies to:** every `POST`, `PUT`, `PATCH` and `DELETE` under `/api`, including login and register (protects against login CSRF).
 - **Rule:** the `Origin` header must match an entry in `ALLOWED_ORIGINS` exactly.
-  - Production: `https://reflexlab.canyalcin.work` (D26). The Pages Function forwards `Origin` unchanged.
+  - Production: `https://reflextest.canyalcin.work` (D26, D27). The Worker forwards `Origin` unchanged.
   - Development: `http://localhost:5173`. The Vite proxy forwards `Origin` unchanged.
 - **Failure:** a missing or mismatched `Origin` returns `403`. Non-browser clients (curl, tests) must send the header explicitly.
 - **Why both SameSite and Origin checks:** SameSite works per *site* (the registrable domain), not per origin. The app runs on a subdomain of the portfolio domain, so any other subdomain counts as "same-site", and a compromised sibling could send cookie-bearing requests. Checking the exact origin closes that gap.
@@ -222,11 +227,12 @@ Results are best read as relative values. Comparisons within one user's history 
   - when set, every HTTP request needs exactly one `X-ReflexLab-Proxy-Secret` header with the secret, compared in constant time (`hmac.compare_digest`); a missing, wrong or duplicated header gets the same `403 {"detail": "Forbidden"}`;
   - the only exception is the exact `GET /api/health/live`, which Render's health check calls directly;
   - the header is removed from the request before the application sees it, and it is never logged;
-  - it runs before the Origin check, so the public `*.onrender.com` address is unusable without the Pages Function.
+  - it runs before the Origin check, so the public `*.onrender.com` address is unusable without the Worker.
 - **Client IP for rate limiting:** only when the proxy secret is configured (and therefore already verified) is the client address read, and only from `X-ReflexLab-Client-IP`. It must parse as an IP address (`ipaddress`), otherwise `400`. IPv6 addresses count per `/64`; IPv4-mapped IPv6 counts as IPv4. `X-Forwarded-For`, `X-Real-IP` and any other forwarded header are never trusted. Locally (no secret) the socket peer address is used and the header is ignored.
 - **Rate limiting:** login 10 attempts per client per 15 minutes, registration 5 per hour (configurable). Every attempt counts, successful or not; the check runs before any password hashing. Over the limit: `429` with `Retry-After` and a generic message that never reveals whether an account exists. The limiter is a sliding window in memory with bounded size: right for the single Render instance, but not shared between instances and reset on restart. Account lockout is a different mechanism and is not implemented.
 - **Argon2 concurrency:** at most 2 hash or verify operations at once (`PASSWORD_HASH_CONCURRENCY`), because each takes 64 MiB and they run truly in parallel threads. A request that waits more than 10 s for a slot gets `503` with `Retry-After: 5`. The Argon2 parameters (`m=65536, t=3, p=4`) are unchanged.
 - **Reverse proxy headers:** uvicorn's default stays: forwarded headers are trusted only from `127.0.0.1`, so behind Render's proxy neither the scheme nor the client address can be changed by request headers. The application needs neither for security: cookies are `Secure` by configuration, and the client IP comes only from the authenticated header above.
+- **The Worker side (M7.3, implemented and unit-tested, not deployed):** it sets both headers on every forwarded request, replacing any browser values, takes the client IP only from Cloudflare's `CF-Connecting-IP`, and never forwards `X-Forwarded-For` or `X-Real-IP` ([api-contract.md §1](api-contract.md#worker-production-proxy-d27)). Cloudflare's own documentation does not state that a client cannot pre-set `CF-Connecting-IP`; that is verified on the preview Worker (section 11).
 
 ### Client-side auth state (M4, D23)
 
@@ -350,7 +356,7 @@ backend/
 
 - **Engine:** `pool_pre_ping=True` stays and replaces connections Neon closed while idle; it pings only when a connection is taken from the pool, so it never keeps the database awake. `pool_recycle` is not used: pre-ping already covers closed connections, and periodic recycling would only add reconnects. No other pool setting changed.
 
-**Planned production values (D26, set as Render environment variables; nothing exists yet):** `APP_ENV=production`, `COOKIE_SECURE=true`, `ALLOWED_ORIGINS=https://reflexlab.canyalcin.work`, a `DATABASE_URL` for Neon's direct endpoint with `sslmode=require`, a newly generated `JWT_SECRET` and `PROXY_AUTH_SECRET` (at least 32 characters each, stored only as Render secrets; the proxy secret also as a Pages Function secret). `PORT` is set by Render.
+**Planned production values (D26, D27, set as Render environment variables; nothing exists yet):** `APP_ENV=production`, `COOKIE_SECURE=true`, `ALLOWED_ORIGINS=https://reflextest.canyalcin.work`, a `DATABASE_URL` for Neon's direct endpoint with `sslmode=require`, a newly generated `JWT_SECRET` and `PROXY_AUTH_SECRET` (at least 32 characters each, stored only as Render secrets; the proxy secret also as a secret of the production Worker). `PORT` is set by Render. The preview backend gets its own values (section 11).
 
 ## 9. Frontend
 
@@ -365,6 +371,7 @@ frontend/src/
              RequireAuth.tsx
   game/      unityHost.ts (page-lifetime instance), UnityGame.tsx (game box, loading and failure
              overlays), loadingPhase.ts (real Unity progress to a loading phase), unityLoader.ts,
+             unityBuild.ts (development or production build file names, VITE_UNITY_BUILD),
              bridge.ts (event envelope), sessionResult.ts (v1 parser, summary),
              playSession.ts (play state above the route, submission and retries),
              pendingSubmission.ts (the sessionStorage record)
@@ -374,12 +381,17 @@ frontend/src/
              TrendChart.tsx (SVG in real pixels), useElementWidth.ts (ResizeObserver hook),
              AttemptsTable.tsx (attempts table, outcome chips, SessionStats; play and detail),
              MsFigure.tsx (a value with a smaller unit), Placeholders.tsx (loading placeholders),
-             StatusMessages.tsx (loading and error states)
+             StatusMessages.tsx (loading and error states, the cold-start hint)
   shell/     PageErrorBoundary.tsx, pageTitle.ts (usePageTitle), ScrollToTop.tsx
   theme/     themeStore.ts (theme choice, data-theme, localStorage)
   format.ts  dates in the browser's timezone (long and compact), milliseconds, valid rate
   index.css  design tokens and all styles (D25)
 frontend/public/unity/Build/   Unity WebGL output (git-ignored until approved)
+frontend/wrangler.jsonc        the Cloudflare Worker "reflextest" and its preview environment (D27)
+frontend/public/_headers       static headers: security headers, CSP, caching, Unity Brotli (M7.3)
+frontend/edge/worker.ts        the Worker entry point: /api to the proxy, other misses to the assets
+frontend/edge/apiProxy.ts      the API proxy logic; edge/staticHeaders.ts the static security headers
+frontend/deploy/workerConfig.ts wrangler.jsonc, _headers, CSP hash and leak checks; a Vite plugin after every build
 ```
 
 - **Routes:** `/login`, `/register`, `/` (dashboard), `/play`, `/history`, `/history/:id`.
@@ -415,7 +427,7 @@ frontend/public/unity/Build/   Unity WebGL output (git-ignored until approved)
 - **Accessibility:**
   - a skip link to `<main id="main">` and a labelled `nav`;
   - a visible `:focus-visible` ring on every control;
-  - a document title per route (`<Page> · Reflex Lab`);
+  - a document title per route (`<Page> · ReflexTest`, the public product name, D27);
   - WCAG AA contrast in both themes;
   - outcome colours always paired with a text label.
 - **Navigation:** push and replace navigations scroll to the top; back and forward keep the browser's behaviour.
@@ -424,6 +436,11 @@ frontend/public/unity/Build/   Unity WebGL output (git-ignored until approved)
 - **Errors:**
   - an error boundary around the routed content shows a generic fallback with Reload and a link to the dashboard, and resets when the location changes;
   - error copy says what happened and what to do next. It never shows server `detail` strings, stack traces, request URLs or internal identifiers; details go to the console only.
+- **API cold starts and limits (M7.3):** the production API sleeps after 15 minutes and takes about a minute to wake (D26).
+  - The startup login check allows 60 s (other requests 10 s); after 5 s the page explains the possible cold start, and the dashboard offers Play meanwhile, because the game needs no server.
+  - "Can't reach the server" (network errors, timeouts, `502`, `504`) says the server may be starting up, with a manual Retry.
+  - Login and registration show `429` as too many attempts and `503` as busy, each with the wait from `Retry-After`; nothing is retried automatically, and the `429` text is the same whether or not the account exists.
+  - The play flow's submission rules (D22) are unchanged; only its messages mention the cold start.
 
 ## 10. Local development
 
@@ -434,50 +451,117 @@ frontend/public/unity/Build/   Unity WebGL output (git-ignored until approved)
 | Vite dev server | On the host (`npm run dev`, port 5173). Proxies `/api` → `127.0.0.1:8000` |
 | Unity | Editor; Development Builds copied into `frontend/public/unity/Build/` |
 
-## 11. Deployment (D26: accepted 2026-12-02; implementation in M7)
+## 11. Deployment (D26 and D27, accepted 2026-12-02; implementation in M7)
 
-**Status.** The deployment *architecture* is decided (D26, section 12). Nothing has been created yet: no provider account, service, DNS record or secret exists, and the implementation items at the end of this section are open. The earlier AWS target (D14, D16) is superseded; its text is kept at the end of this section for reference.
+**Status.** The deployment *architecture* is decided (D26, with its Cloudflare platform part replaced by D27; section 12). The backend (M7.2) and the frontend and Worker code (M7.3) are implemented and tested locally; deployment tooling, provider setup and the preview checks are open (implementation items at the end of this section). Nothing has been created yet: no Worker, service, database, DNS record or secret exists. The earlier AWS target (D14, D16) and D26's Cloudflare Pages platform are superseded; summaries are kept at the end of this section for reference.
 
 ### Target architecture
 
 ```text
-Browser ──https──► reflexlab.canyalcin.work      (one new CNAME at the existing DNS provider → <project>.pages.dev)
-                   Cloudflare Pages
-                   ├─ static: React build (index.html with SPA fallback, hashed /assets/*)
-                   ├─ static: Unity WebGL production build (/unity/Build/*, Brotli)
-                   └─ Pages Function, /api/* only ──https──► <service>.onrender.com/api/*
+Browser ──https──► reflextest.canyalcin.work   (Workers Custom Domain on the existing Cloudflare zone canyalcin.work)
+                   Cloudflare Worker "reflextest" with Workers Static Assets (D27)
+                   ├─ static, served without running the Worker: React build (hashed /assets/*),
+                   │  Unity WebGL production build (/unity/Build/*, Brotli)
+                   ├─ static SPA fallback: index.html for React routes
+                   └─ Worker code, /api and /api/* only (run_worker_first) ──https──► <service>.onrender.com/api/*
                                                               Render Free web service (existing Dockerfile, Frankfurt)
                                                               └──TLS──► Neon PostgreSQL 17 (Free, AWS Frankfurt, direct endpoint)
 ```
 
+**Naming (D27).** The public product is **ReflexTest**, at `https://reflextest.canyalcin.work`; the Cloudflare Worker is `reflextest` (preview: `reflextest-preview`). The repository, the codebase, the Unity project and its Product Name, and internal identifiers stay **ReflexLab**: storage keys (`reflexlab-theme`, `reflexlab.pendingSubmission`), the `reflexlab` bridge event, the `X-ReflexLab-*` proxy headers, the `reflexlab_token` cookie, the Unity file names and its cache namespace.
+
 **Hosting topology**
 
-- **One public origin:** `https://reflexlab.canyalcin.work`. The browser only ever talks to this origin; D1 holds in production, with a Pages Function in the role that Caddy had in D14.
-- **Cloudflare Pages** serves the React build and the Unity WebGL production build as static files.
-- **A Cloudflare Pages Function** proxies `/api/*`, and only `/api/*`, to the API.
-- **Render Free** runs FastAPI from the existing `backend/Dockerfile`. The service's `*.onrender.com` address is an internal upstream for the Pages Function, not a URL for browsers. There is no public `api.` subdomain and no CORS.
+- **One public origin:** `https://reflextest.canyalcin.work`. The browser only ever talks to this origin; D1 holds in production, with the Worker in the role that Caddy had in D14.
+- **Workers Static Assets** serves the React build and the Unity WebGL production build directly from `dist/`. Those requests do not run the Worker; they are free and unlimited.
+- **The Worker** (`frontend/edge/worker.ts`) runs first only for `/api` and `/api/*` (`assets.run_worker_first`) and proxies them to the API (`edge/apiProxy.ts`). It also answers any request that no static file matched, through the assets binding (SPA fallback) and with the static security headers (below).
+- **Render Free** runs FastAPI from the existing `backend/Dockerfile`. The service's `*.onrender.com` address is an internal upstream for the Worker, not a URL for browsers. There is no public `api.` subdomain and no CORS.
 - **Neon Free** provides PostgreSQL 17.
 - **Region:** Frankfurt for Render and Neon (AWS `eu-central-1` at Neon), so the API and the database are close to each other.
-- **DNS:** exactly one new record will be needed, a CNAME `reflexlab` → `<project>.pages.dev` at the portfolio domain's existing DNS provider. The custom domain is added in the Pages project first, then the CNAME. Every existing record of the portfolio domain stays untouched. Pages issues the TLS certificate.
+- **Domain and DNS (D27):** `canyalcin.work` is registered through Cloudflare Registrar, so its zone is on Cloudflare, which a Workers Custom Domain requires. At launch, `reflextest.canyalcin.work` is added to the production Worker as a Custom Domain (a `routes` entry with `custom_domain: true`, or the dashboard); Cloudflare then creates the DNS record and the certificate itself. No nameserver change and no other DNS provider; every existing record of the zone stays untouched, and the hostname must not have a DNS record already. To confirm before M7.4: the zone is active in the user's existing Cloudflare account.
+
+**Workers configuration (`frontend/wrangler.jsonc`, D27; not deployed)**
+
+- `name` `reflextest`, `main` `edge/worker.ts`, `compatibility_date` `2026-12-02`; no Node.js compatibility flag (the Worker uses web APIs only).
+- `assets`: `directory` `./dist`, `binding` `ASSETS`, `not_found_handling` `single-page-application`, `run_worker_first` `["/api", "/api/*"]`. Unlike Pages' `_routes.json`, `/api/*` does not match `/api` in Workers, so both are listed.
+- `vars.API_ORIGIN`: the Render service's https origin, a plain variable per environment. It is empty until the service exists; then `/api` answers `503` and nothing is forwarded. `PROXY_AUTH_SECRET` is a Worker secret (`wrangler secret put`), never in the file.
+- Production has `workers_dev: false` and `preview_urls: false`: it is reachable only on its custom domain, once that is added, and it has no Version URLs, because a Version URL runs a version "against your production resources" (production secrets and backend).
+- **SPA deep links:** Cloudflare's documentation is contradictory about whether a navigation such as `/play`, which matches no file, runs the Worker when `run_worker_first` is an array. The Worker handles that case either way: it answers through `env.ASSETS.fetch()` (which applies the SPA fallback) and adds the static security headers, because `_headers` "is not applied to responses generated by your Worker code". Such requests then count as Worker requests; which case applies is observed on the preview Worker.
+- Wrangler itself, and with it the config's `$schema`, is added in M7.4. `deploy/workerConfig.ts` checks the file after every `vite build` (name, entry, assets, routes, preview isolation, no secrets).
+
+**Preview environment (D27; approved 2026-12-02: temporary and fully isolated)**
+
+A full-stack preview with its own Worker, backend and database, used for the acceptance tests before production exists, then deleted. It is not a second permanent deployment.
+
+| Part | Preview (temporary) | Production |
+|---|---|---|
+| Cloudflare Worker | `reflextest-preview` (Wrangler environment `preview`), on its workers.dev URL only | `reflextest`, on `reflextest.canyalcin.work` only |
+| Backend | A separate Render Free web service | Its own Render Free web service |
+| Database | A Neon **schema-only root branch** `preview` in the same project (Beta): the source schema, no row data, no parent, no shared history | The project's default branch |
+| PostgreSQL credentials | A **dedicated role and password** created for the `preview` branch | The production role on the default branch, unchanged |
+| `API_ORIGIN` | The preview service's URL (`env.preview.vars`) | The production service's URL (`vars`) |
+| `PROXY_AUTH_SECRET`, `JWT_SECRET`, `DATABASE_URL` | Their own values, generated separately | Their own values |
+| `ALLOWED_ORIGINS` | `https://reflextest-preview.<account-subdomain>.workers.dev` | `https://reflextest.canyalcin.work` |
+
+**Isolation rules**
+
+- The preview Worker never inherits or reads production secrets: Wrangler environments are separate Workers whose `vars` and secrets are not inherited, and each secret is set per Worker.
+- The preview backend never connects to the production database: its `DATABASE_URL` names the `preview` branch's own endpoint and the dedicated preview role.
+- **The preview database is a schema-only root branch.** Neon's schema-only branching creates an independent root branch with the source schema but without any row data; it has no parent branch and no shared history. A normal child branch would start as a full copy of production, so a preview recreated after launch would contain real users' emails and password hashes. Neon marks schema-only branching as **Beta** (documentation checked 2026-12-02); if it changes or is unavailable at setup time, an empty root branch without a schema is the fallback, and the migrations create the schema.
+- **Independent PostgreSQL credentials:** a separate branch does **not** mean separate credentials. Neon documents that new branches take over the source's Postgres roles and passwords (schema-only branches copy "roles, etc."). The preview therefore gets its own role with its own password, created on the `preview` branch only (roles belong to a branch); the preview Render service uses only that role. Production's credentials are never used by the preview service, and production's roles and passwords stay unchanged. The inherited copies of production roles on the preview branch are not used.
+- Preview users and results stay disposable test data: they are never exported, migrated or copied into production, and deleting the branch deletes them.
+- Guards in the repository: the build check rejects a preview `API_ORIGIN` equal to production's, and with different proxy secrets the production API refuses the preview Worker (`403`) even if it were misconfigured. Version URLs are off for both Workers.
+
+**Lifecycle**
+
+1. **Create** the preview resources at the preview stage (plan stage 6), not earlier: the Neon schema-only root branch with its dedicated role, the Render service with its own secrets, and the preview Worker with its `API_ORIGIN` and secret.
+   - **Neon Console defaults:** "Automatically delete branch after" is pre-selected with 1 day; turn it off (or choose a period longer than the tests), or the branch disappears mid-acceptance. The Free plan also archives inactive branches automatically (the threshold is not documented).
+   - **Migrations on a schema-only branch** (inference; Neon does not state it): if the source branch is already migrated, the branch gets Alembic's `alembic_version` table without its row, so `alembic upgrade head` would try to recreate existing tables. At the first preview (stage 6) the source, production's default branch, has no schema yet, so this does not arise. When a preview is recreated later, reset the preview branch's `public` schema before migrating; never stamp or touch production.
+2. **Accept:** run the complete preview acceptance tests (plan stage 6).
+3. **Production:** only after the preview passes, set up production and run its initial smoke tests (plan stage 7). A short overlap of both environments during this cutover is accepted.
+4. **Delete** the preview Worker, the preview Render service and the Neon `preview` branch (plan stage 8), and reset `env.preview.vars.API_ORIGIN` to empty, so a stray preview deployment fails closed. **No preview resource is deleted before its acceptance tests are complete and production has passed its initial smoke tests.**
+5. **Recreate on demand:** `wrangler.jsonc` keeps the `preview` environment, and the deployment automation (M7.4) keeps a preview deployment path, so the same steps can build a new preview later, again with fresh secrets, a new dedicated role and a new schema-only root branch.
+
+**Shared free-tier quotas (checked 2026-12-02; check again before creating anything)**
+
+- **Neon:** the preview branch has **no quota of its own**. Compute is "100 CU-hours/project/month", and "All computes in your project count toward usage"; storage is 1 GB per project. Running out suspends compute until the next month, and the documentation does not exempt the default (production) branch, so preview use spends production's budget. Both computes scale to zero after 5 minutes. **Free-plan constraints for the preview branch:** at most **3 root branches per project** (the default branch counts as one, and so do restore backup branches); **1 GB total storage per project**, shared by all branches; compute is a **project-wide allowance**, not allocated per branch. Hence: keep the preview short, never poll its database (health checks use `/api/health/live`), and delete the branch after the cutover.
+- **Render:** the 750 free instance hours per month are per **workspace** and shared by both services; spun-down services consume none. Running out suspends **all** free services of the workspace, production included, and the outbound bandwidth allowance is per workspace too. Both services sleep after 15 minutes; only the overlap of awake time adds up.
+- **Cloudflare:** the Workers Free quota (100,000 requests per day) is per account, so both Workers share it. Static asset requests stay free.
 
 **Unity build delivery**
 
 - **Built locally** (D11: CI does not build Unity) as a production build with the saved settings: Brotli compression, decompression fallback off, file names not hashed, splash screen on, Code Optimization "BuildTimes". The output folder is named `ReflexLab`, because Unity names the files after it.
 - **Published as a GitHub Release asset**, not committed: Git history stays free of generated binaries. Release assets are public, like the game files on the site.
 - **A small pin file in the repository** records the release tag and the SHA-256 checksum of each file.
-- **GitHub Actions**, after CI passes on `main`, builds the frontend, downloads the pinned build, verifies the checksums and that every file is under 25 MiB, assembles the Pages output and deploys it with **Wrangler** (a Direct Upload Pages project).
-- **Measured in the M7 preflight** (2026-12-02): the production game files total 8.82 MiB; the largest is `*.wasm.br` at 6.55 MiB. Uncompressed, the `.wasm` is 36.67 MiB, above the Pages limit, so compression is required. On a temporary local test server (not Cloudflare), the build started in about 2.3 s when served with `Content-Encoding: br` and the right `Content-Type`, and failed to start without the encoding header.
-- **Headers:** the `.br` files need `Content-Encoding: br` plus `application/wasm`, `application/octet-stream` and `application/javascript`. The first choice is the Pages `_headers` file; whether Pages applies `Content-Encoding` from `_headers` is **not yet known and must be tested on a preview deployment before launch** (open item). If it does not, a Pages Function serves `/unity/Build/*.br` with explicit headers and `encodeBody: "manual"` (the Workers mechanism for pre-compressed bodies). A Unity setting change (decompression fallback) is the last resort and needs approval.
+- **GitHub Actions**, after CI passes on `main`, builds the frontend with `VITE_UNITY_BUILD=production`, downloads the pinned build, verifies the checksums and that every file is under 25 MiB, assembles `dist/` and deploys the Worker with **Wrangler** (`wrangler deploy`; `--env preview` for the preview Worker).
+- **Measured in the M7 preflight** (2026-12-02): the production game files total 8.82 MiB; the largest is `*.wasm.br` at 6.55 MiB. Uncompressed, the `.wasm` is 36.67 MiB, above the 25 MiB per-file limit of Workers Static Assets (and of Pages), so compression is required. On a temporary local test server (not Cloudflare), the build started in about 2.3 s when served with `Content-Encoding: br` and the right `Content-Type`, and failed to start without the encoding header.
+- **Headers:** the `.br` files need `Content-Encoding: br` plus `application/wasm`, `application/octet-stream` and `application/javascript`.
+  - **Implemented in M7.3** in `frontend/public/_headers`, which Workers Static Assets supports natively with the same syntax as Pages: one rule per file name with `Content-Encoding: br`, the `Content-Type`, and `Cache-Control: public, max-age=0, must-revalidate, no-transform` (the names are not content-hashed, so browsers revalidate with the ETag; `no-transform` asks Cloudflare not to re-encode). The uncompressed `ReflexLab.loader.js` gets no `Content-Encoding`.
+  - **Tested locally only:** a scratch build with `VITE_UNITY_BUILD=production` and the preflight build, served by a local stand-in that applies `_headers`, started Unity under the production CSP in headless Chromium. This is not Cloudflare.
+  - **Open, a launch gate:** Cloudflare's documentation (for Workers Static Assets as for Pages) does not say whether `Content-Encoding` from `_headers` is applied to a stored `.br` file. It **must be tested on the preview Worker before launch**: each `.br` must arrive with `Content-Encoding: br`, the right `Content-Type`, the original compressed length, and Unity must start.
+  - **Fallback if it fails:** add `/unity/Build/*.br` to `run_worker_first` and serve those files from the Worker through `env.ASSETS.fetch()` with explicit headers and `encodeBody: "manual"`, the documented Workers mechanism for pre-compressed bodies. It costs three Worker requests per game load. Not implemented, because it is only needed if the preview test fails. A Unity setting change (decompression fallback) stays the last resort and needs approval.
 
 **API proxy and security requirements**
 
-- **Fixed upstream:** the Render URL comes from a server-side Pages environment variable. The request path must start with `/api/`, and the target is always built on that fixed origin, so the Function cannot become an open proxy.
-- **Routing:** `_routes.json` makes only `/api/*` invoke the Function. React routes, Vite assets and Unity files stay static (unlimited free requests) and outside the Function quota.
-- **Forwarding:** method, path, query and body; an allowlist of request headers that includes `Cookie` and `Origin`; `X-Forwarded-For`, `-Proto` and `-Host`.
-- **Responses:** status and body pass through. Every `Set-Cookie` is preserved as a separate header (`getSetCookie()` and `append`), so several cookies are never folded into one. API responses are never cached (`Cache-Control: no-store`). Redirects are not followed blindly (`redirect: "manual"`), because Workers would forward cookies to any redirect target.
-- **Errors:** an unreachable upstream returns a generic `502` JSON body without internal details; the frontend already treats `5xx` as "unavailable" with Retry.
-- **The security model is unchanged:** the cookie stays `HttpOnly`, `SameSite=Strict`, `Path=/api`, host-only on the public origin, and `Secure` (`COOKIE_SECURE=true`). The Origin check uses `ALLOWED_ORIGINS=https://reflexlab.canyalcin.work`, and the Function forwards the browser's `Origin` unchanged. No CORS is needed.
-- **The public Render URL must not bypass Cloudflare-side controls.** The cookie is never sent to it and the Origin check blocks cross-site browser writes, but scripts can call it directly. Two requirements close that gap. The **backend side is implemented and tested (M7.2)**: the proxy secret check (every request except the liveness endpoint needs `X-ReflexLab-Proxy-Secret`) and **rate limiting on login and registration** keyed by `X-ReflexLab-Client-IP`, trusted only after the secret is verified (section 6). **Still open (stage 3):** the Pages Function must send both headers. It sets the secret from its server-side secret, and the client IP from Cloudflare's connection data (`CF-Connecting-IP`), replacing any values the browser sent; contract §1.
+- **Fixed upstream:** the Render URL comes from the Worker variable `API_ORIGIN` (validated as an https origin). The request path must be `/api` or start with `/api/`, and the target is always built on that fixed origin, so the Worker cannot become an open proxy.
+- **Routing:** `run_worker_first` sends only `/api` and `/api/*` to the Worker first. React routes, Vite assets and Unity files are static assets (free, unlimited and outside the Workers request quota).
+- **Forwarding (implemented in M7.3):** method, path, query and body (at most 64 KiB); only `Accept`, `Content-Type`, `Cookie` and `Origin` from the browser; plus `X-ReflexLab-Proxy-Secret` and `X-ReflexLab-Client-IP`, which the Worker always sets itself. `X-Forwarded-*` and `X-Real-IP` are not forwarded: the API trusts no forwarded header (M7.2).
+- **Responses:** status and JSON body pass through, with `Content-Type` and `Retry-After`. Every `Set-Cookie` is preserved as a separate header (`getSetCookie()`, or Workers' `getAll()`, and `append`), so several cookies are never folded into one. API responses are never cached (`Cache-Control: no-store`) and carry `X-Content-Type-Options: nosniff`. Redirects are not followed (`redirect: "manual"`), because Workers would forward the cookie and the secret to any redirect target; a `Location` on the Render host becomes a path on the public origin, any other target a `502`.
+- **Errors:** an unreachable upstream returns a generic `502` JSON body without internal details; a non-JSON body from Render's edge is replaced by the generic body (same status), and a non-JSON success becomes `502`. A missing or invalid `API_ORIGIN` or `PROXY_AUTH_SECRET` answers `503` and forwards nothing. The Render hostname, secrets and stack traces never reach the browser or the logs.
+- **The security model is unchanged:** the cookie stays `HttpOnly`, `SameSite=Strict`, `Path=/api`, host-only on the public origin, and `Secure` (`COOKIE_SECURE=true`). The Origin check uses `ALLOWED_ORIGINS=https://reflextest.canyalcin.work`, and the Worker forwards the browser's `Origin` unchanged. No CORS is needed.
+- **The public Render URL must not bypass Cloudflare-side controls.** The cookie is never sent to it and the Origin check blocks cross-site browser writes, but scripts can call it directly. Two requirements close that gap. The **backend side is implemented and tested (M7.2)**: the proxy secret check (every request except the liveness endpoint needs `X-ReflexLab-Proxy-Secret`) and **rate limiting on login and registration** keyed by `X-ReflexLab-Client-IP`, trusted only after the secret is verified (section 6). **Implemented in M7.3 (not deployed):** the Worker sends both headers. It sets the secret from its own secret, and the client IP from Cloudflare's connection data (`CF-Connecting-IP`), replacing any values the browser sent; contract §1.
+
+**Static security headers and CSP (M7.3, `frontend/public/_headers`; local tests only)**
+
+- **For every static response:** `Strict-Transport-Security: max-age=31536000` without `includeSubDomains` or `preload` (other subdomains of the portfolio domain stay unaffected), `X-Content-Type-Options: nosniff`, `Referrer-Policy: strict-origin-when-cross-origin`, `X-Frame-Options: DENY`, `Cross-Origin-Opener-Policy: same-origin`, and a `Permissions-Policy` that turns off camera, microphone, geolocation, motion sensors, payment and USB.
+- **One policy, two copies:** the `/*` rule of `public/_headers` covers files served directly; `edge/staticHeaders.ts` is what the Worker adds to asset responses it returns (SPA deep links). The build fails unless the two are identical.
+- **CSP:** `default-src 'self'; script-src 'self' 'wasm-unsafe-eval' '<sha256 of the theme script>'; style-src 'self'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; media-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'`.
+  - Unity needs `'wasm-unsafe-eval'` (`WebAssembly.instantiateStreaming`) and loads its framework with a normal `<script src>`. A scan of the production loader and framework found no `eval` or `new Function`, so there is no `'unsafe-eval'`. `data:` and `blob:` images and `blob:` media are what Unity's runtime may create (cursor images, preloaded media).
+  - The pre-paint theme script in `index.html` is allowed by its SHA-256 hash, so there is no `'unsafe-inline'`. React's `style` props and Unity's canvas styles use the CSSOM, which `style-src 'self'` allows.
+  - After every `vite build`, `deploy/workerConfig.ts` recomputes the hash of each inline script in `dist/index.html` and fails the build if `_headers` lacks it or allows a stale one.
+- **Caching:** Vite's hashed `/assets/*` are `public, max-age=31536000, immutable`; HTML keeps the default of Workers Static Assets, `public, max-age=0, must-revalidate`, so a new deployment is seen at the next load; Unity files revalidate (above).
+- **Worker responses:** `_headers` does not apply to them. The API proxy sets `Cache-Control: no-store` and `nosniff` itself; asset responses returned by the Worker get the static security headers from `edge/staticHeaders.ts`.
+- **Verified locally:** with the production profile and the preflight build, headless Chromium showed no CSP violation while Unity started and the theme script ran; with the hash removed, Chrome refused the theme script and named exactly that hash. The same check passed again after the Workers migration. **Still a launch gate:** the same checks on the preview Worker.
 
 **Database and migrations**
 
@@ -486,7 +570,7 @@ Browser ──https──► reflexlab.canyalcin.work      (one new CNAME at the
 - **Rules:**
   - migrations must be backward-compatible (expand, then contract in a later release), because the previous version keeps serving until the new one is healthy;
   - a Neon snapshot is taken before every deployment that contains a migration;
-  - rollbacks (Render's or Pages') never reverse a database migration.
+  - rollbacks (Render's or the Worker's) never reverse a database migration.
 
 **Operational constraints: free-tier snapshot, checked on 2026-12-02**
 
@@ -494,15 +578,15 @@ These limits come from the providers' official pages on that date. They can chan
 
 | Service | Limits relevant to ReflexLab |
 |---|---|
-| Render Free web service | Spins down after 15 minutes without inbound traffic; spin-up takes about one minute. 750 free instance hours per workspace and month; when they run out, all free services are suspended until the next month. 0.1 CPU and 512 MB RAM; may be restarted at any time; ephemeral filesystem, no persistent disk, no shell. 5 GB of included outbound bandwidth per month (Hobby workspace); without a payment method, exceeding it suspends the services until the next month (with one: $0.15/GB). `PORT` defaults to 10000 and the app must bind `0.0.0.0`. Pre-deploy commands are a paid feature. (Free Render Postgres expires after 30 days and is not used.) |
-| Neon Free | 100 CU-hours of compute per project and month; 1 GB storage per project; 5 GB public network transfer per project and month. Scale to zero after 5 minutes, which cannot be disabled; waking usually takes a few hundred milliseconds, and idle connections are closed on suspend. Restore history of 6 hours (1 GB of changes) and 1 manual snapshot. Exhausting compute or transfer suspends the compute until the next billing period; a full storage quota makes writes fail; none of these limits delete data |
-| Cloudflare Pages Free | 25 MiB per file, 20,000 files per site. Static requests are free and unlimited. Functions count toward the Workers Free quota: 100,000 requests per day and 10 ms CPU per request. `_routes.json` allows at most 100 rules. A Direct Upload project cannot be switched to Git integration later |
+| Render Free web service | Spins down after 15 minutes without inbound traffic; spin-up takes about one minute. 750 free instance hours per workspace and month, shared by all free services of the workspace (production and the temporary preview); spun-down services consume none; when they run out, all free services are suspended until the next month. 0.1 CPU and 512 MB RAM; may be restarted at any time; ephemeral filesystem, no persistent disk, no shell. 5 GB of included outbound bandwidth per month (Hobby workspace); without a payment method, exceeding it suspends the services until the next month (with one: $0.15/GB). `PORT` defaults to 10000 and the app must bind `0.0.0.0`. Pre-deploy commands are a paid feature. (Free Render Postgres expires after 30 days and is not used.) |
+| Neon Free | 100 CU-hours of compute per project and month, shared by all branches ("All computes in your project count toward usage"; a preview branch has no quota of its own); 1 GB storage per project (20 GB per account); 10 branches per project, of which at most 3 root branches; 5 GB public network transfer per project and month. Scale to zero after 5 minutes, which cannot be disabled; waking usually takes a few hundred milliseconds, and idle connections are closed on suspend. Restore history of 6 hours (1 GB of changes) and 1 manual snapshot. Exhausting compute or transfer suspends the compute until the next billing period; a full storage quota makes writes fail; none of these limits delete data |
+| Cloudflare Workers Free with Static Assets | Requests to static assets are free and unlimited. Requests that run the Worker (here `/api`, `/api/*` and possibly SPA deep links) count toward the Workers Free quota, per account and shared by the production and preview Workers: 100,000 requests per day and 10 ms CPU per request; over the daily limit, requests matching `run_worker_first` fail instead of falling back to assets. Static assets: 25 MiB per file, 20,000 files per version. `run_worker_first` and `_headers` allow at most 100 rules each. Version URLs are kept for the 100 most recent versions; rollbacks reach the last 100 versions. A Workers Custom Domain needs an active Cloudflare zone |
 | GitHub Releases | Each asset under 2 GiB, up to 1,000 assets per release, no limit on total size or bandwidth |
 
 **Consequences of these limits:**
 
 - **Nothing may keep Neon awake.** A 0.25 CU compute running all month needs about 186 CU-hours, more than the 100 included, so the database would be suspended in mid-month. Render's health check and any uptime monitor therefore use the liveness endpoint without database access (`/api/health/live`, implemented in M7.2; contract §4).
-- **Cold starts are accepted at first.** The first request after an idle period can take about a minute. The frontend's "unavailable" and Retry paths already handle it; a clearer "waking up" message is planned. A keep-awake ping is not used initially.
+- **Cold starts are accepted at first.** The first request after an idle period can take about a minute. The frontend explains it (M7.3, section 9): the login check waits up to 60 s with a cold-start hint after 5 s, and the unavailable states say the server may be starting up, with Retry. A keep-awake ping is not used initially.
 - **Argon2 on a small instance.** Password hashing (64 MiB, 3 passes, 4 lanes per hash) runs in parallel threads; on 512 MB and 0.1 CPU, a few concurrent logins could exhaust memory. A concurrency limit of 2 operations is implemented (M7.2, section 6); measurements on Render are still planned, and the parameters stay unchanged unless approved.
 
 **Cost policy: the user decides any spend**
@@ -517,13 +601,15 @@ These limits come from the providers' official pages on that date. They can chan
 - Local development and test data are not migrated to production.
 - Local Docker volumes and the local PostgreSQL data stay untouched by deployment work.
 
-### Implementation items (M7, not yet done)
+### Implementation items (M7)
 
 | Item | Stage ([plan](development-plan.md#m7-deployment-day-10)) | Status |
 |---|---|---|
-| Confirm on a preview deployment that Pages delivers `Content-Encoding: br` and the right `Content-Type` from `_headers`; otherwise use the Pages Function fallback for `/unity/Build/*.br` | 6 | To verify |
+| Temporary preview environment: the preview Worker, a separate Render service and a Neon schema-only root branch `preview` (Beta) with a dedicated Postgres role, each with its own secrets; deleted after production passes its smoke tests | 6, 8 | Approved (D27); not created |
+| Unity `Content-Encoding`, `Content-Type` and cache rules in `_headers` | 3 | Done (M7.3); tested on a local stand-in only |
+| Confirm on the preview Worker that Workers Static Assets delivers `Content-Encoding: br` and the right `Content-Type` from `_headers`; otherwise serve `/unity/Build/*.br` from the Worker (fallback above) | 6 | To verify (launch gate) |
 | Release packaging of the Unity build and the pin-file format (tag, SHA-256, size check) | 4 | Open |
-| Unity file names with `.br` in `unityLoader.ts`, configurable by environment (local development keeps the uncompressed Development Build) | 3 | Open |
+| Unity file names with `.br`, selected by `VITE_UNITY_BUILD` (`src/game/unityBuild.ts`; local development keeps the uncompressed Development Build), with a build check | 3 | Done (M7.3) |
 | Render `$PORT` handling: the container listens on `${PORT:-8000}` on `0.0.0.0` | 2 | Done (M7.2) |
 | Reverse proxy headers: uvicorn defaults kept (no forwarded header trusted); documented | 2 | Done (M7.2) |
 | Running `alembic upgrade head` before the app starts on Render | 5 | Open: not in the container command; decided at provider setup |
@@ -532,14 +618,21 @@ These limits come from the providers' official pages on that date. They can chan
 | Argon2 concurrency limit (2 slots, 503 with `Retry-After` when busy) | 2 | Done (M7.2) |
 | Argon2 performance and memory measurements on Render | 6 | Open |
 | Proxy secret validation in the backend | 2 | Done (M7.2) |
-| Proxy secret generation and storage (Render and Pages Function secrets) | 5 | Open |
-| Pages Function sends `X-ReflexLab-Proxy-Secret` and `X-ReflexLab-Client-IP` | 3 | Open |
+| Proxy secret generation and storage (Render and Worker secrets; separate values for production and preview) | 5 | Open |
+| API proxy for `/api` and `/api/*`: fixed upstream, header allowlist, both proxy headers, every `Set-Cookie`, manual redirects, no caching, generic errors | 3 | Done (M7.3; unit-tested with a mocked upstream, not deployed; runs in the Worker since D27) |
+| Worker entry and `wrangler.jsonc` (Static Assets, SPA fallback, `run_worker_first` for `/api` and `/api/*`, a separate preview Worker, no secrets), with build checks | 3 | Done (M7.3, D27; not deployed; Wrangler itself comes in M7.4) |
+| Confirm on the preview Worker that a client cannot set `CF-Connecting-IP` itself, and whether SPA deep links run the Worker | 6 | To verify |
+| Frontend: cold-start explanation, 60 s login check, `429`/`503` messages with `Retry-After` | 3 | Done (M7.3) |
 | Rate limiting for login and registration (in memory, per process) | 2 | Done (M7.2) |
-| Production Content Security Policy and other security headers (`_headers`), tested with Unity | 3, 6 | Open |
+| Production Content Security Policy and other security headers (`_headers`, and the same set from the Worker), tested with Unity | 3, 6 | Done in M7.3 (local test with the production build); verify on the preview Worker (stage 6) |
 | `/api/docs` and the OpenAPI schema in production: off by default (`API_DOCS_ENABLED`) | 2 | Done (M7.2) |
 | Database backups (`pg_dump`, private storage), automation and restore tests | 5–7 | Open |
 | Privacy notice and any applicable legal requirements | 7 | Decision pending |
-| Identify the DNS provider of `canyalcin.work`; configure the CNAME | 7 | Open |
+| Confirm the `canyalcin.work` zone is active in the existing Cloudflare account (domain registered through Cloudflare Registrar); add the Workers Custom Domain `reflextest.canyalcin.work` | 7 | Open |
+
+### Superseded Cloudflare platform (D26: Pages and Pages Functions), kept for reference
+
+D26 chose Cloudflare Pages with a Pages Function for `/api/*`; D27 replaced that part on 2026-12-02, before any Cloudflare resource existed. What D26 specified there: a Pages project (Direct Upload) serving the static files, `functions/api/[[path]].ts` as the proxy route, `_routes.json` limiting the Function to `/api/*`, Pages production and preview environment variables, and the custom domain as one CNAME `reflexlab` → `<project>.pages.dev` at the existing DNS provider. The M7.3 code was first written for it; the proxy logic (`edge/apiProxy.ts`), `_headers` and the CSP carried over unchanged, while the route file and `_routes.json` were removed. Everything else in D26 stands.
 
 ### Superseded target (D14, D16), kept for reference
 
@@ -574,13 +667,13 @@ This was the approved deployment target until 2026-12-02. D26 supersedes it: no 
 >   - **Older accounts:** the legacy 12-month allowances, which may already have expired.
 > - The fallback that lowers cost is Postgres in a container on the same EC2 instance instead of RDS. It trades managed backups for roughly half the monthly cost. It is decided at deployment time.
 
-**Sources for the snapshot (2026-12-02):** [Render free instances](https://render.com/docs/free), [Render outbound bandwidth](https://render.com/docs/outbound-bandwidth), [Render web services (`PORT`)](https://render.com/docs/web-services), [Render pre-deploy on paid plans](https://render.com/docs/deploy-rails-8), [Neon plans](https://neon.com/docs/introduction/plans), [Neon connection latency](https://neon.com/docs/connect/connection-latency), [Neon connection pooling](https://neon.com/docs/connect/connection-pooling), [Cloudflare Pages limits](https://developers.cloudflare.com/pages/platform/limits/), [Pages Functions routing](https://developers.cloudflare.com/pages/functions/routing/), [Pages headers](https://developers.cloudflare.com/pages/configuration/headers/), [Pages Direct Upload](https://developers.cloudflare.com/pages/get-started/direct-upload/), [Workers limits](https://developers.cloudflare.com/workers/platform/limits/), [Workers Headers](https://developers.cloudflare.com/workers/runtime-apis/headers/), [Workers Response](https://developers.cloudflare.com/workers/runtime-apis/response/), [GitHub releases](https://docs.github.com/en/repositories/releasing-projects-on-github/about-releases), [Unity web deployment](https://docs.unity3d.com/Manual/webgl-deploying.html).
+**Sources for the snapshot (2026-12-02):** [Render free instances](https://render.com/docs/free), [Render outbound bandwidth](https://render.com/docs/outbound-bandwidth), [Render web services (`PORT`)](https://render.com/docs/web-services), [Render pre-deploy on paid plans](https://render.com/docs/deploy-rails-8), [Neon plans](https://neon.com/docs/introduction/plans), [Neon connection latency](https://neon.com/docs/connect/connection-latency), [Neon connection pooling](https://neon.com/docs/connect/connection-pooling), [Cloudflare Pages limits](https://developers.cloudflare.com/pages/platform/limits/), [Pages Functions routing](https://developers.cloudflare.com/pages/functions/routing/), [Pages headers](https://developers.cloudflare.com/pages/configuration/headers/), [Pages Direct Upload](https://developers.cloudflare.com/pages/get-started/direct-upload/), [Workers limits](https://developers.cloudflare.com/workers/platform/limits/), [Workers Headers](https://developers.cloudflare.com/workers/runtime-apis/headers/), [Workers Response](https://developers.cloudflare.com/workers/runtime-apis/response/), [GitHub releases](https://docs.github.com/en/repositories/releasing-projects-on-github/about-releases), [Unity web deployment](https://docs.unity3d.com/Manual/webgl-deploying.html). Added for D27: [Workers Static Assets](https://developers.cloudflare.com/workers/static-assets/), [Static Assets routing](https://developers.cloudflare.com/workers/static-assets/routing/), [SPA routing](https://developers.cloudflare.com/workers/static-assets/routing/single-page-application/), [Static Assets headers](https://developers.cloudflare.com/workers/static-assets/headers/), [Static Assets binding](https://developers.cloudflare.com/workers/static-assets/binding/), [Static Assets billing and limits](https://developers.cloudflare.com/workers/static-assets/billing-and-limitations/), [migrating from Pages](https://developers.cloudflare.com/workers/static-assets/migration-guides/migrate-from-pages/), [Workers Custom Domains](https://developers.cloudflare.com/workers/configuration/routing/custom-domains/), [Version URLs](https://developers.cloudflare.com/workers/versions-and-deployments/version-urls/), [Wrangler environments](https://developers.cloudflare.com/workers/wrangler/environments/), [Wrangler configuration](https://developers.cloudflare.com/workers/wrangler/configuration/), [Workers secrets](https://developers.cloudflare.com/workers/configuration/secrets/), [Workers Previews](https://developers.cloudflare.com/workers/previews/).
 
 ## 12. Decision log
 
 | # | Decision | Alternatives considered | Rationale |
 |---|---|---|---|
-| D1 | Single origin (proxy in dev, Caddy in prod). *Production proxy updated by D26: a Cloudflare Pages Function instead of Caddy; the single origin itself is unchanged* | Separate API domain with CORS | No CORS, simple cookie auth, Unity needs no URL |
+| D1 | Single origin (proxy in dev, Caddy in prod). *Production proxy updated by D26 (a Cloudflare Pages Function instead of Caddy) and by D27 (a Cloudflare Worker); the single origin itself is unchanged* | Separate API domain with CORS | No CORS, simple cookie auth, Unity needs no URL |
 | D2 | Unity emits results; React owns API calls | Unity calls the API with a token | Unity stays free of auth and secrets; one HTTP client; testable boundary |
 | D3 | Canvas-scoped CustomEvent bridge, own loader | `react-unity-webgl` | No dependency; full lifecycle control; Unity 6 compatibility in our hands |
 | D4 | HttpOnly SameSite=Strict JWT cookie + Origin check | Bearer token in `localStorage` | Not readable by XSS; Origin check covers same-site sibling subdomains |
@@ -591,7 +684,7 @@ This was the approved deployment target until 2026-12-02. D26 supersedes it: no 
 | D9 | Rule ranges validated in the API (versioned), structure in the DB | Everything in the DB | Game rules can evolve without migrating history |
 | D10 | camelCase JSON on the wire | snake_case on the wire | Natural for TS and the Unity payload; one alias generator in Pydantic |
 | D11 | Unity build not built in CI; prod build committed after approval. *Delivery updated by D26: production builds are published as GitHub Release assets and pinned in the repository, not committed; Unity is still not built in CI* | GameCI | Licence setup and 10–20 min builds outweigh the benefit |
-| D12 | Dev builds for integration; compression unchanged for now. *Compression resolved by D26: Brotli is approved for production builds. Still open: delivery of `Content-Encoding: br` and the MIME types through Cloudflare Pages, until the preview deployment is tested (section 13); the M7 preflight tested the headers only on a temporary local server* | Change compression now | User decision: compression and headers decided at deployment |
+| D12 | Dev builds for integration; compression unchanged for now. *Compression resolved by D26: Brotli is approved for production builds. Still open: delivery of `Content-Encoding: br` and the MIME types through Cloudflare (Workers Static Assets since D27), until the preview Worker is tested (section 13); the M7 preflight tested the headers only on a temporary local server* | Change compression now | User decision: compression and headers decided at deployment |
 | D13 | Python 3.13 pinned via uv | System Python 3.15 | Library wheel availability; local/Docker parity |
 | D14 | **Superseded by D26 (2026-12-02).** Original decision: EC2 + Compose + Caddy + RDS. No longer applies: EC2, Compose in production, Caddy, RDS and the SSM deploy. Still valid: one public origin, migrations as an explicit step, one DNS record at the existing provider | ECS/Fargate, CloudFront + S3 | Least infrastructure for a single-developer MVP |
 | D15 | Every outcome counts toward exactly 5 attempts | Repeat attempts after false starts | User decision; simpler and predictable session length |
@@ -605,7 +698,8 @@ This was the approved deployment target until 2026-12-02. D26 supersedes it: no 
 | D23 | Client auth state in a module-level store with `useAuth()` (`useSyncExternalStore`); states `unknown`, `anonymous`, `authenticated`, `unavailable`; `/api/auth/me` once at startup with a manual Retry; a `401` sets `anonymous` (user decision, M4) | React Context provider; an auth library; a token in browser storage | Same pattern as `unityHost` and `playSession`, and readable by the play-flow store outside React. `unavailable` keeps a server outage from looking like a logout. The HttpOnly cookie stays the only credential |
 | D24 | History and statistics (user decision, M5): the dashboard (`/`) is public, with an introduction and Play for guests and personal statistics only for logged-in users; `/history` and `/history/:id` use `RequireAuth` (`unknown`: wait; `unavailable`: error with Retry, no redirect; `anonymous`: redirect to `/login` with the protected location as target, also after logout on a protected page; `authenticated`: the page), and login returns there. History ordered `created_at DESC, id DESC`, 20 per page with `?page=N` in the URL. Metrics over the caller's data only, computed at read time: best = minimum, average = mean of all valid attempts (weighted by attempt), median of all valid attempts, outcome counts over all attempts, M4's half-up rounding; valid rate `validCount / attemptCount` (0% without attempts). Trend: a hand-written SVG line of the 20 most recent session averages with gaps for sessions without valid attempts. The UI health line is removed (`/api/health` stays) | Dashboard behind login; infinite scroll or keyset pagination; average of session averages; a chart library; stored aggregates | Guests keep the open play flow (D22) without seeing private data. `unavailable` must not look like a logout (D23). A page number in the URL survives reload and back. Attempt-weighted metrics give every valid reaction the same weight, so a session with one valid attempt cannot skew the average. A small hand-written SVG needs no dependency, and computing at read time can never go stale |
 | D25 | Visual polish, UX and error handling (user decision, M6): **design tokens** as CSS custom properties with an instrument-like identity taken from the game (slate surfaces, signal green as the single accent, green/red/amber outcome colours always with text labels, tabular figures), WCAG AA in both themes; **themes** follow `prefers-color-scheme`, overridable by a header control (System, Light, Dark) stored in `localStorage` (`reflexlab-theme`, display preference only) and applied before the first paint; **one 640 px breakpoint**: two-row header, 4:5 game container on narrow portrait screens capped to the viewport height (16:9 otherwise), compact history table with fewer columns and in-container scrolling only; **accessibility**: skip link, labelled nav, visible focus rings, a title per route, scroll to top on push and replace navigations; **error handling**: an error boundary around the routed content (generic fallback, console-only details, reset on navigation), a Unity load-failure message with Retry through the existing host, and an `expired` reason on `anonymous` after a `401` to a request made while `authenticated`, explained on the login page (never after logout, a startup `401` or a guest; network errors and `5xx` never set `anonymous`); a timing disclaimer on the play page; real Unity loading progress from `onProgress` (indeterminate if none); loading placeholders that reserve the content's space; a README with a Mermaid diagram and screenshots. No new dependencies; Unity, the bridge, D19, D22, D23 (apart from the reason) and D24 unchanged | A CSS framework or UI library; dark-only; System-only themes without a toggle; a stacked-card history on phones; Unity-side text or palette changes; fabricated loading percentages; a `?expired=1` URL flag | The app already had the right behaviour but read like an unstyled document and overflowed on phones. Tokens and one breakpoint fix both with plain CSS. A taller container makes Unity's screen-size-scaled UI readable without a rebuild. A real table keeps its semantics on phones. The `expired` reason in the store needs no URL state and leaves every M4/M5 rule intact. A theme override is a common user expectation and costs one key in `localStorage` with no data in it |
-| D26 | Deployment architecture (user decision, M7; accepted 2026-12-02; supersedes D14 and D16, updates D1, D11 and D12): one public origin `https://reflexlab.canyalcin.work`. **Cloudflare Pages** serves the React build and the Unity production build; a **Pages Function** proxies only `/api/*` (`_routes.json`) to **FastAPI on Render Free** (existing Dockerfile, Frankfurt) with a fixed upstream from a server-side variable, `Cookie`/`Origin` forwarding, every `Set-Cookie` preserved, no caching and no open proxy; **Neon Free** PostgreSQL 17 (Frankfurt, direct endpoint, TLS). The cookie, SameSite, Path, Secure and Origin model is unchanged and no CORS is added. **Unity delivery:** local production builds published as GitHub Release assets, pinned by tag and SHA-256 in the repository; GitHub Actions verifies checksums and the 25 MiB per-file limit, assembles and deploys with Wrangler. Unity settings unchanged (Brotli, no decompression fallback, unhashed names, splash on); delivery of `Content-Encoding: br` and the MIME types through Cloudflare Pages stays open until the preview deployment is tested. **Migrations:** `alembic upgrade head` before the app starts (proposed; subject to implementation review), backward-compatible changes only, a Neon snapshot before migration deploys, rollbacks never reverse migrations. **Requirements at acceptance:** a proxy secret header and rate limiting so the public Render URL cannot bypass Cloudflare-side controls, a database-free liveness endpoint, an Argon2 concurrency limit (backend side implemented in M7.2; the Pages Function side is open; section 11). Production starts with an empty database; no local data is migrated. No paid resource, payment method or automatic upgrade without approval. Free-tier limits as of 2026-12-02 and the open implementation items: section 11 | D14/D16 (EC2 + Caddy + RDS, GHCR); a separate `api.` subdomain with CORS; committing Unity builds to Git; Pages' Git integration; R2 for Unity files; Koyeb, Cloud Run, Railway, Fly.io; Supabase | Keeps D1 and the whole cookie and Origin model without CORS. The site and the game load from a CDN without cold starts; only the API sleeps. Neon keeps data within its limits instead of expiring it. Git history stays free of binaries, and every deploy runs after CI with a verified, pinned Unity build. Standard pieces (a Docker image, Postgres, static files) keep a later move to another provider a configuration change. $0 per month |
+| D26 | *Cloudflare platform part (Pages, Pages Function, `_routes.json`, CNAME at an external DNS provider) superseded by D27, and the public domain changed to `https://reflextest.canyalcin.work` by D27; everything else stands.* Deployment architecture (user decision, M7; accepted 2026-12-02; supersedes D14 and D16, updates D1, D11 and D12): one public origin `https://reflexlab.canyalcin.work`. **Cloudflare Pages** serves the React build and the Unity production build; a **Pages Function** proxies only `/api/*` (`_routes.json`) to **FastAPI on Render Free** (existing Dockerfile, Frankfurt) with a fixed upstream from a server-side variable, `Cookie`/`Origin` forwarding, every `Set-Cookie` preserved, no caching and no open proxy; **Neon Free** PostgreSQL 17 (Frankfurt, direct endpoint, TLS). The cookie, SameSite, Path, Secure and Origin model is unchanged and no CORS is added. **Unity delivery:** local production builds published as GitHub Release assets, pinned by tag and SHA-256 in the repository; GitHub Actions verifies checksums and the 25 MiB per-file limit, assembles and deploys with Wrangler. Unity settings unchanged (Brotli, no decompression fallback, unhashed names, splash on); delivery of `Content-Encoding: br` and the MIME types through Cloudflare Pages stays open until the preview deployment is tested. **Migrations:** `alembic upgrade head` before the app starts (proposed; subject to implementation review), backward-compatible changes only, a Neon snapshot before migration deploys, rollbacks never reverse migrations. **Requirements at acceptance:** a proxy secret header and rate limiting so the public Render URL cannot bypass Cloudflare-side controls, a database-free liveness endpoint, an Argon2 concurrency limit (backend side implemented in M7.2; the Pages Function side in M7.3, not deployed; section 11). Production starts with an empty database; no local data is migrated. No paid resource, payment method or automatic upgrade without approval. Free-tier limits as of 2026-12-02 and the open implementation items: section 11 | D14/D16 (EC2 + Caddy + RDS, GHCR); a separate `api.` subdomain with CORS; committing Unity builds to Git; Pages' Git integration; R2 for Unity files; Koyeb, Cloud Run, Railway, Fly.io; Supabase | Keeps D1 and the whole cookie and Origin model without CORS. The site and the game load from a CDN without cold starts; only the API sleeps. Neon keeps data within its limits instead of expiring it. Git history stays free of binaries, and every deploy runs after CI with a verified, pinned Unity build. Standard pieces (a Docker image, Postgres, static files) keep a later move to another provider a configuration change. $0 per month |
+| D27 | Cloudflare Workers Static Assets (user decision, M7; accepted 2026-12-02; supersedes **only** D26's Cloudflare Pages and Pages Functions part; Render, Neon, the single origin, Unity Release distribution, migrations, the cost policy and the data policy of D26 stand). **Platform:** one Worker, `reflextest`, serves `dist/` through Workers Static Assets (React build, Unity production build, `_headers`, SPA fallback) and runs code only for `/api` and `/api/*` (`run_worker_first`), where the existing proxy (`edge/apiProxy.ts`) forwards to FastAPI on Render with the proxy secret and the client IP; asset responses the Worker returns get the same security headers as `_headers` (`edge/staticHeaders.ts`). **Configuration:** `frontend/wrangler.jsonc`, `API_ORIGIN` as a variable, `PROXY_AUTH_SECRET` as a Worker secret, never in a file; production without workers.dev and without Version URLs (they use production secrets and resources). **Preview (approved 2026-12-02):** a temporary, fully isolated full-stack preview: the Worker `reflextest-preview` (Wrangler environment) with its own `API_ORIGIN` and `PROXY_AUTH_SECRET`, a separate Render Free service with its own `JWT_SECRET`, and a separate Neon schema-only root branch `preview` (source schema without rows, no parent, no shared history; Beta in Neon's documentation as of 2026-12-02) with its own dedicated Postgres role and password, never production's credentials; it never inherits production secrets, never connects to the production database, and its data is never migrated. Lifecycle: created at the preview stage, accepted, then production is set up and smoke-tested (a short overlap is accepted), and only then are the preview Worker, service and branch deleted; the repository keeps the configuration to recreate it. It shares Neon's project compute and storage quota, Render's workspace instance hours and the account's Workers quota with production. **Domain:** `canyalcin.work` is registered through Cloudflare Registrar and its zone is in the existing Cloudflare account, so `reflextest.canyalcin.work` becomes a Workers Custom Domain (Cloudflare creates the DNS record and certificate) without moving nameservers; to be confirmed before M7.4. **Naming:** the public product is **ReflexTest** (`reflextest.canyalcin.work`); the repository, codebase, Unity project and internal identifiers stay **ReflexLab**. **Limits:** the Workers Free snapshot of 2026-12-02 (section 11) is checked again before deployment. Nothing is created yet: no Worker, domain, DNS record or secret | Keep D26's Pages + Pages Functions; Workers Previews instead of a preview Worker; Version URLs for previews; moving DNS elsewhere | Cloudflare recommends Workers with Static Assets for new full-stack applications, and Pages offers nothing ReflexTest needs that Workers lacks. Free-tier cost is the same (static requests free; Worker requests in the same 100,000-per-day quota). The one blocker found in the comparison, Workers Custom Domains requiring an active Cloudflare zone, does not apply: the domain is already a Cloudflare zone. The migration was small because the proxy logic was already separate from the Pages route: a Worker entry, `wrangler.jsonc` and adapted checks; `_headers`, the CSP and the proxy carried over. Workers adds richer rollbacks (versions, gradual deployments) and logs. The preview Worker keeps preview traffic and secrets away from production by construction |
 
 ## 13. Open items
 
@@ -617,8 +711,8 @@ This was the approved deployment target until 2026-12-02. D26 supersedes it: no 
 | ~~Unused `com.unity.feature.2d` members~~ | Kept intentionally (D21) |
 | ~~Unity package audit~~ | Done; removals in D20 |
 | ~~AWS account eligibility and acceptable monthly cost; RDS vs. Postgres container~~ | Resolved by D26: no AWS; Render Free and Neon Free at $0 |
-| ~~Production compression format and Caddy headers~~ | Compression resolved by D26: Brotli production builds; no Caddy. Header delivery on Cloudflare Pages is the separate open item below |
-| Cloudflare Pages delivers `Content-Encoding: br` and the right `Content-Type` for the Unity `.br` files (from `_headers`, or the Pages Function fallback). Open: so far tested only on a temporary local server, not on Cloudflare | M7 preview deployment (section 11) |
+| ~~Production compression format and Caddy headers~~ | Compression resolved by D26: Brotli production builds; no Caddy. Header delivery on Cloudflare (Workers Static Assets, D27) is the separate open item below |
+| Workers Static Assets (D27) delivers `Content-Encoding: br` and the right `Content-Type` for the Unity `.br` files (from `_headers`, or the Worker fallback). Open: so far tested only on a temporary local server, not on Cloudflare | M7 preview Worker (section 11) |
 | ~~Unity's "Made with Unity" splash screen (Player Setting): keep or disable~~ | Decided for the initial deployment (D26): kept enabled. Input and `ready` already wait for it. Revisiting it after launch is optional and does not block deployment |
-| The remaining M7 implementation items: the Pages Function and its proxy headers, migrations at startup, Render measurements, CSP, backups, privacy notice, DNS (the backend items of stage 2 are done; section 11) | M7 (section 11) |
+| The remaining M7 implementation items: deployment tooling (release packaging, pin file, Wrangler, deploy workflow), migrations at startup, the preview Worker and backend, preview verification of the Unity headers, the CSP, `CF-Connecting-IP` and SPA deep links, Render measurements, backups, privacy notice, the Workers Custom Domain (stages 2 and 3 are implemented; section 11) | M7 (section 11) |
 | ~~Is the GitHub repository public?~~ | Yes. Standard `ubuntu-latest` runners at no cost |

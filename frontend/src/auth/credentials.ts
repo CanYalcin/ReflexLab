@@ -1,8 +1,10 @@
 import { ApiError } from '../api/client'
+import { formatWait } from '../format'
 
 // Login and registration form rules and error messages (docs/development-plan.md, M4 "Auth UI").
 // They mirror the API (contract §4): a valid email and a password of 8–128 characters. The server
-// stays authoritative; its 422 is mapped to the same messages.
+// stays authoritative; its 422 is mapped to the same messages. A failed submit is never repeated
+// automatically: the user decides when to try again (429 and 503 say when, from Retry-After).
 
 export type Mode = 'login' | 'register'
 export type FieldErrors = { email?: string; password?: string; form?: string }
@@ -18,7 +20,22 @@ export const MESSAGES = {
   invalidCredentials: 'Invalid email or password.',
   emailTaken: 'This email is already registered. Log in instead?',
   originRejected: 'The server refused the request. Open the app at its usual address and try again.',
-  unreachable: "Can't reach the server. Try again in a moment.",
+  /** Network error, timeout, 502 or 504: often the API waking up after inactivity (D26). */
+  unreachable:
+    "Can't reach the server. It may be starting up after a period of inactivity, which can take up to a minute. Try again in a moment.",
+  serverError: 'Something went wrong on the server. Try again in a moment.',
+}
+
+/** 429 (M7.2): the same text whether or not the account exists. */
+export function rateLimitedMessage(retryAfterSeconds: number | null): string {
+  return retryAfterSeconds === null
+    ? 'Too many attempts. Wait a while, then try again.'
+    : `Too many attempts. Try again in ${formatWait(retryAfterSeconds)}.`
+}
+
+/** 503: the API's password hashing is at capacity (M7.2), or the service is briefly unavailable. */
+export function busyMessage(retryAfterSeconds: number | null): string {
+  return `The service is busy or briefly unavailable. Try again in ${formatWait(retryAfterSeconds ?? 0)}.`
 }
 
 export function validateCredentials(email: string, password: string): FieldErrors {
@@ -43,9 +60,12 @@ export function errorsFromApi(mode: Mode, error: unknown): FieldErrors {
     const errors: FieldErrors = {}
     if (fields.has('email')) errors.email = MESSAGES.emailInvalid
     if (fields.has('password')) errors.password = MESSAGES.passwordLength
-    return Object.keys(errors).length > 0 ? errors : { form: MESSAGES.unreachable }
+    return Object.keys(errors).length > 0 ? errors : { form: MESSAGES.serverError }
   }
-  return { form: MESSAGES.unreachable }
+  if (error.status === 429) return { form: rateLimitedMessage(error.retryAfterSeconds) }
+  if (error.status === 503) return { form: busyMessage(error.retryAfterSeconds) }
+  if (error.status === 502 || error.status === 504) return { form: MESSAGES.unreachable }
+  return { form: MESSAGES.serverError }
 }
 
 /** Field names from FastAPI's 422 body: detail[].loc = ["body", "<field>", ...]. */

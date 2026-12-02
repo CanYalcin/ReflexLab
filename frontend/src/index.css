@@ -755,6 +755,12 @@ main:focus {
   color: var(--color-danger);
 }
 
+/* The explanation under a status or error line (API cold start, M7): secondary text. */
+.status-message p.status-hint {
+  color: var(--color-text-muted);
+  font-size: var(--font-size-sm);
+}
+
 /* One card look for grouped content: the result, the trend, the history table, the detail. */
 .card {
   padding: var(--space-4) var(--space-5);

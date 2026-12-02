@@ -35,7 +35,7 @@ describe('dashboard', () => {
     const fetchMock = stubApi({})
     renderDashboard()
 
-    expect(screen.getByRole('heading', { name: 'Reflex Lab' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'ReflexTest' })).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'Play' })).toHaveAttribute('href', '/play')
     expect(screen.getByRole('link', { name: 'Log in' })).toHaveAttribute('href', '/login')
     expect(fetchMock).not.toHaveBeenCalled()

@@ -49,6 +49,7 @@ describe('submitSession', () => {
     [403, { kind: 'rejected', status: 403 }],
     [409, { kind: 'rejected', status: 409 }],
     [422, { kind: 'rejected', status: 422 }],
+    [429, { kind: 'rejected', status: 429 }],
     [500, { kind: 'retryable' }],
     [502, { kind: 'retryable' }],
     [503, { kind: 'retryable' }],

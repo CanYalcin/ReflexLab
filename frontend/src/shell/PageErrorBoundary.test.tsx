@@ -34,7 +34,7 @@ describe('page error boundary', () => {
     expect(within(fallback).getByRole('button', { name: 'Reload page' })).toBeInTheDocument()
     expect(within(fallback).getByRole('link', { name: 'Go to the dashboard' })).toHaveAttribute('href', '/')
     expect(screen.queryByText(/internal detail|SELECT/)).not.toBeInTheDocument()
-    await waitFor(() => expect(document.title).toBe('Something went wrong · Reflex Lab'))
+    await waitFor(() => expect(document.title).toBe('Something went wrong · ReflexTest'))
   })
 
   it('logs the error to the console only', async () => {
@@ -66,6 +66,6 @@ describe('page error boundary', () => {
 
     fireEvent.click(screen.getByRole('link', { name: 'Go to the dashboard' }))
 
-    expect(await screen.findByRole('heading', { level: 1, name: 'Reflex Lab' })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { level: 1, name: 'ReflexTest' })).toBeInTheDocument()
   })
 })

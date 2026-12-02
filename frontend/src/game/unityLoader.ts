@@ -1,14 +1,8 @@
-/** Minimal typing of the Unity WebGL loader API (Build/<name>.loader.js). */
-export type UnityConfig = {
-  dataUrl: string
-  frameworkUrl: string
-  codeUrl: string
-  streamingAssetsUrl?: string
-  companyName?: string
-  productName?: string
-  productVersion?: string
-}
+import { resolveUnityBuildProfile, unityBuildFor, type UnityConfig } from './unityBuild'
 
+export type { UnityConfig } from './unityBuild'
+
+/** Minimal typing of the Unity WebGL loader API (Build/<name>.loader.js). */
 export type UnityInstance = {
   SendMessage(gameObject: string, method: string, value?: string | number): void
   Quit(): Promise<void>
@@ -26,23 +20,9 @@ declare global {
   }
 }
 
-// The build's Build/ folder is copied to public/unity/Build (docs/architecture.md, section 4).
-const BUILD_URL = '/unity/Build'
-const BUILD_NAME = 'ReflexLab'
-
-export const unityBuild = {
-  loaderUrl: `${BUILD_URL}/${BUILD_NAME}.loader.js`,
-  config: {
-    dataUrl: `${BUILD_URL}/${BUILD_NAME}.data`,
-    frameworkUrl: `${BUILD_URL}/${BUILD_NAME}.framework.js`,
-    codeUrl: `${BUILD_URL}/${BUILD_NAME}.wasm`,
-    streamingAssetsUrl: 'StreamingAssets',
-    // Used by Unity for its IndexedDB cache namespace.
-    companyName: 'ReflexLab',
-    productName: 'ReflexLab',
-    productVersion: '0.1.0',
-  } satisfies UnityConfig,
-}
+// Development or production build, fixed at build time (unityBuild.ts; VITE_UNITY_BUILD).
+export const unityBuildProfile = resolveUnityBuildProfile(import.meta.env.VITE_UNITY_BUILD)
+export const unityBuild: { loaderUrl: string; config: UnityConfig } = unityBuildFor(unityBuildProfile)
 
 const scripts = new Map<string, Promise<void>>()
 
