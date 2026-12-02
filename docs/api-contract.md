@@ -21,6 +21,8 @@ Changes to either must update this document in the same change.
 | Auth | HttpOnly cookie `reflexlab_token`, set by register and login (section 2) |
 | Origin check | Every `POST`, `PUT`, `PATCH` and `DELETE` must carry an `Origin` header matching the configured frontend origin, or the response is `403` |
 | Pagination | `limit` (1–100, default 20) and `offset` (≥ 0, default 0) query parameters |
+| API docs | `/api/docs` and `/api/openapi.json` in development; off by default in production (`API_DOCS_ENABLED`), where both return `404` |
+| Proxy headers (production) | Internal, between the Cloudflare Pages Function and the API; never sent by the frontend's own code. See [Internal proxy headers](#internal-proxy-headers-production-d26) |
 
 ### Errors
 
@@ -38,13 +40,27 @@ Validation errors (`422`) use FastAPI's list form, limited to `loc`, `msg` and `
 
 | Status | Meaning |
 |---|---|
-| 400 | Request is well formed but violates a business rule that cannot be expressed in the schema |
+| 400 | Request is well formed but violates a business rule that cannot be expressed in the schema; in production also a missing or invalid `X-ReflexLab-Client-IP` on login and registration (`{ "detail": "Bad request" }`) |
 | 401 | Missing, invalid or expired auth cookie |
-| 403 | Origin check failed |
+| 403 | Origin check failed; in production also a missing or wrong proxy secret (`{ "detail": "Forbidden" }`) |
 | 404 | Resource not found **or not owned by the caller** (not distinguished) |
 | 409 | Conflict (email taken; session id owned by another user) |
 | 422 | Schema validation failed |
-| 503 | Not ready: database unreachable (`/api/health` readiness check) |
+| 429 | Too many login or registration attempts from this client (`Retry-After` header) |
+| 503 | Not ready: database unreachable (`/api/health` readiness check); or the password-hashing capacity is busy on login or registration (`Retry-After` header) |
+
+### Internal proxy headers (production, D26)
+
+Implemented in the backend in M7.2; the Cloudflare Pages Function that sends them is still to be built (M7 stage 3). This contract is what the Function must follow.
+
+| Header | Set by | Backend behaviour |
+|---|---|---|
+| `X-ReflexLab-Proxy-Secret` | The Pages Function, from its server-side secret (`PROXY_AUTH_SECRET` on Render) | Required on every request except `GET /api/health/live` when the secret is configured (always in production). Exactly one header; constant-time comparison; `403 { "detail": "Forbidden" }` otherwise. Removed before the application sees the request |
+| `X-ReflexLab-Client-IP` | The Pages Function, from Cloudflare's connection data (`CF-Connecting-IP`) | Trusted only after the proxy secret is verified. Used as the rate-limit key for login and registration: it must be a single IPv4 or IPv6 address; IPv6 counts per `/64`. Missing or invalid on those endpoints: `400` |
+
+- **The Function must replace, not append:** it overwrites both headers on every forwarded request, so values sent by a browser never reach the API.
+- **Never trusted:** `X-Forwarded-For`, `X-Real-IP` and other forwarded headers. Uvicorn trusts forwarded headers only from `127.0.0.1` (its default), so they cannot change the client address or scheme behind Render's proxy.
+- **Local development:** no proxy secret is configured, so neither header is required and `X-ReflexLab-Client-IP` is ignored; the socket peer address is the rate-limit key.
 
 **Client handling (M6, D25).** The status codes and bodies above are unchanged; this describes only how the React client presents them.
 
@@ -111,17 +127,16 @@ This is not a pure liveness probe: a database outage makes it fail even though t
 
 Use it for manual readiness checks and deployment smoke tests. In production (D26) it must **not** be polled continuously: every call wakes the Neon database, and a database kept awake around the clock exhausts Neon's free compute quota (architecture §11).
 
-### `GET /api/health/live` (planned, M7; not implemented yet)
+### `GET /api/health/live`
 
-**Planned deployment requirement (D26).** Public. A **liveness check**: it reports that the API process is serving requests and does **not** touch the database, so it can be polled without waking Neon.
+Public (M7.2, D26). A **liveness check**: it reports that the API process is serving requests. It creates no database session and runs no query, so it can be polled without waking Neon. It reveals no configuration or infrastructure details.
 
-| Status | Body (proposed) |
+| Status | Body |
 |---|---|
 | 200 | `{ "status": "ok" }` |
 
-- **Intended callers:** Render's health check and any uptime monitor. `/api/health` stays the readiness check that includes the database.
-- **Proxy secret:** it is planned to be exempt from the planned proxy secret check, because Render's health check reaches the service directly rather than through the Pages Function.
-- The exact path and body are confirmed when the endpoint is implemented; until then, this section describes a requirement, not existing behaviour.
+- **Callers:** Render's health check and any uptime monitor. `/api/health` stays the readiness check that includes the database; use that one only manually or in deployment smoke tests.
+- **Proxy secret:** the exact `GET /api/health/live` is the only request exempt from the proxy secret check, because Render's health check reaches the service directly rather than through the Pages Function.
 
 ### `POST /api/auth/register`
 
@@ -139,6 +154,8 @@ Public, origin-checked.
 | 201 | `User` | Sets the auth cookie (registration logs the user in) |
 | 409 | `{ "detail": "Email already registered" }` | |
 | 422 | validation error | |
+| 429 | `{ "detail": "Too many attempts. Try again later." }` | More than 5 attempts per client per hour (configurable); `Retry-After` in seconds (M7.2) |
+| 503 | `{ "detail": "The service is busy. Try again in a moment." }` | No password-hashing slot free within 10 s; `Retry-After: 5` (M7.2) |
 
 ### `POST /api/auth/login`
 
@@ -149,6 +166,8 @@ Public, origin-checked. Same body as register.
 | 200 | `User` | Sets the auth cookie |
 | 401 | `{ "detail": "Invalid email or password" }` | Same message for an unknown email and a wrong password |
 | 422 | validation error | |
+| 429 | `{ "detail": "Too many attempts. Try again later." }` | More than 10 attempts per client per 15 minutes (configurable), successful or not; the same response whether or not the account exists; `Retry-After` in seconds (M7.2) |
+| 503 | `{ "detail": "The service is busy. Try again in a moment." }` | No password-hashing slot free within 10 s; `Retry-After: 5` (M7.2) |
 
 ### `POST /api/auth/logout`
 
@@ -267,7 +286,7 @@ Requires auth. Aggregates over all of the caller's sessions, and only theirs, co
 | Method | Path | Auth | Origin check | Implemented |
 |---|---|---|---|---|
 | GET | `/api/health` | — | — | ✅ M1 |
-| GET | `/api/health/live` | — | — | Planned (M7, D26) |
+| GET | `/api/health/live` | — | — | ✅ M7.2 |
 | POST | `/api/auth/register` | — | ✓ | ✅ M2 |
 | POST | `/api/auth/login` | — | ✓ | ✅ M2 |
 | POST | `/api/auth/logout` | — | ✓ | ✅ M2 |

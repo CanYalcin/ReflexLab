@@ -23,6 +23,11 @@ TEST_DATABASE_URL = os.environ.get(
 )
 ALLOWED_ORIGIN = "http://localhost:5173"
 TEST_JWT_SECRET = "test-only-jwt-secret-0123456789abcdef"  # tests only, >= 32 characters
+TEST_PROXY_SECRET = "test-only-proxy-secret-0123456789abcdef"  # tests only, >= 32 characters
+PROXY_HEADERS = {
+    "X-ReflexLab-Proxy-Secret": TEST_PROXY_SECRET,
+    "X-ReflexLab-Client-IP": "203.0.113.7",
+}
 
 
 def alembic_config(connection) -> Config:
@@ -77,13 +82,16 @@ def production_settings() -> Settings:
         allowed_origins=(ALLOWED_ORIGIN,),
         jwt_secret=TEST_JWT_SECRET,
         cookie_secure=True,
+        proxy_auth_secret=TEST_PROXY_SECRET,
     )
 
 
-def _client(settings: Settings, db_session: Session, base_url: str) -> Iterator[TestClient]:
+def _client(
+    settings: Settings, db_session: Session, base_url: str, headers: dict[str, str] | None = None
+) -> Iterator[TestClient]:
     app = create_app(settings)
     app.dependency_overrides[get_db] = lambda: db_session
-    with TestClient(app, base_url=base_url) as test_client:
+    with TestClient(app, base_url=base_url, headers=headers) as test_client:
         yield test_client
 
 
@@ -94,8 +102,9 @@ def client(settings: Settings, db_session: Session) -> Iterator[TestClient]:
 
 @pytest.fixture
 def production_client(production_settings: Settings, db_session: Session) -> Iterator[TestClient]:
-    # HTTPS base URL: the client only sends Secure cookies over https.
-    yield from _client(production_settings, db_session, "https://testserver")
+    # HTTPS base URL: the client only sends Secure cookies over https. Every request carries the
+    # proxy headers, as the Cloudflare Pages Function will send them (D26).
+    yield from _client(production_settings, db_session, "https://testserver", PROXY_HEADERS)
 
 
 def post(client: TestClient, path: str, json: dict | None = None):

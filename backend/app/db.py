@@ -20,8 +20,19 @@ class Base(DeclarativeBase):
     metadata = MetaData(naming_convention=NAMING_CONVENTION)
 
 
-def create_db_engine(database_url: str) -> Engine:
-    return create_engine(database_url, pool_pre_ping=True)
+def create_db_engine(database_url: str, connect_timeout_seconds: int = 10) -> Engine:
+    """Engine with a pre-ping on checkout and a bounded connect time.
+
+    pool_pre_ping replaces connections that the server closed while idle (Neon closes them when
+    its compute scales to zero); it pings only when a connection is taken from the pool, so it
+    never keeps the database awake. connect_timeout goes to psycopg (libpq) through connect_args,
+    where it takes precedence over a value in the URL.
+    """
+    return create_engine(
+        database_url,
+        pool_pre_ping=True,
+        connect_args={"connect_timeout": connect_timeout_seconds},
+    )
 
 
 def get_db(request: Request) -> Iterator[Session]:

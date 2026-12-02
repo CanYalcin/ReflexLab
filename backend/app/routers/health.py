@@ -19,6 +19,20 @@ class HealthResponse(BaseModel):
     database: Literal["ok", "unreachable"]
 
 
+class LiveResponse(BaseModel):
+    status: Literal["ok"]
+
+
+@router.get("/health/live", response_model=LiveResponse)
+def live() -> LiveResponse:
+    """Process liveness: the API is serving requests. No database access at all.
+
+    For Render's health check and uptime monitors, which may poll it often: unlike /health, it
+    never wakes the (scale-to-zero) database. It is the only path exempt from the proxy secret.
+    """
+    return LiveResponse(status="ok")
+
+
 @router.get(
     "/health",
     response_model=HealthResponse,
