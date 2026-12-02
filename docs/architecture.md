@@ -1,6 +1,6 @@
 # Reflex Lab: Architecture
 
-Status: **approved** (2026-12-01). Changes to decisions in this document need explicit agreement and a decision-log entry (section 12).
+Status: **approved** (2026-12-01); deployment architecture D26 accepted 2026-12-02. Changes to decisions in this document need explicit agreement and a decision-log entry (section 12).
 
 ## 1. Purpose and scope
 
@@ -18,7 +18,7 @@ Reflex Lab is a minimal browser-based reaction time test. It is a portfolio proj
 ## 2. System overview
 
 ```text
-                 Browser — single origin (https://reflexlab.<domain> / http://localhost:5173)
+        Browser — single origin (https://reflexlab.canyalcin.work, planned / http://localhost:5173)
  ┌─────────────────────────────────────────────────────────────────────────┐
  │  React app (Vite, TypeScript)                                           │
  │   ├─ pages: login, register, play, dashboard, history, session detail   │
@@ -35,7 +35,7 @@ Reflex Lab is a minimal browser-based reaction time test. It is a portfolio proj
 | FastAPI | Auth, validation, persistence, statistics queries | Rendering, game logic |
 | PostgreSQL | Users, sessions, attempts | — |
 
-**Single origin.** In development, Vite proxies `/api` to the backend. In production, Caddy serves the static frontend and proxies `/api`. This means:
+**Single origin.** In development, Vite proxies `/api` to the backend. In production (D26, being implemented in M7), Cloudflare Pages serves the static frontend and the Unity build, and a Pages Function proxies `/api` to the API on Render (section 11). This means:
 
 - No CORS configuration.
 - The auth cookie works without cross-site settings.
@@ -138,10 +138,11 @@ The exact message contract is in [api-contract.md §6](api-contract.md#6-unity--
 
 ### Build and placement
 
-- **Integration work:** Development Builds only. Compression settings are left unchanged (Brotli, no decompression fallback); production compression and server headers are decided before deployment.
+- **Local integration work:** Development Builds. Compression settings are left unchanged (Brotli, no decompression fallback).
   - M1 spike: Unity writes Development Builds uncompressed regardless of that setting, so the Vite dev server serves them without extra headers.
-- **Location:** only the `Build/` folder of the output is copied to `frontend/public/unity/Build/`. Build names are stable (`webGLNameFilesAsHashes: 0`).
-- **Git:** `Build/` stays git-ignored. A production build may be committed at deployment time, if its size is reasonable and the user approves; `.gitignore` then gets `!frontend/public/unity/Build/`.
+- **Production (D26):** a production build with the saved settings, so Brotli-compressed `.br` files that need `Content-Encoding: br` and the right `Content-Type`. Measured in the M7 preflight: 8.82 MiB of game files, the largest 6.55 MiB (section 11). Brotli is decided; whether Cloudflare Pages actually delivers those headers is still open until the preview deployment is tested (section 13).
+- **Location:** only the `Build/` folder of the output is copied to `frontend/public/unity/Build/` for local development. Build names are stable (`webGLNameFilesAsHashes: 0`) and follow the output folder's name.
+- **Git:** `Build/` stays git-ignored. Production builds are distributed as GitHub Release assets, pinned by tag and checksums in the repository, and are not committed (D26 replaces D11's plan to commit them).
   - CI does not build Unity: licence activation in CI (GameCI) costs more effort than it saves for a game that rarely changes.
 
 ## 5. Game rules and timing
@@ -161,7 +162,7 @@ The exact message contract is in [api-contract.md §6](api-contract.md#6-unity--
 **State machine:** `Idle → Waiting(delay) → Signal → Feedback → (next attempt | Completed)`.
 
 - `Idle` waits for a click, tap or Space to start the session. That press does not count as an attempt.
-- Input is ignored while Unity's startup splash screen is showing, so no attempt can start or false-start behind it. The splash itself is a Player Setting, left for M7.
+- Input is ignored while Unity's startup splash screen is showing, so no attempt can start or false-start behind it. The splash itself is a Player Setting; it stays enabled for the first deployment (D26).
 - `Completed` ignores input until React sends `StartNewSession`.
 - Input during `Feedback` is ignored, so a late click cannot leak into the next attempt.
 
@@ -209,7 +210,7 @@ Results are best read as relative values. Comparisons within one user's history 
 
 - **Applies to:** every `POST`, `PUT`, `PATCH` and `DELETE` under `/api`, including login and register (protects against login CSRF).
 - **Rule:** the `Origin` header must match an entry in `ALLOWED_ORIGINS` exactly.
-  - Production: `https://reflexlab.<domain>`.
+  - Production: `https://reflexlab.canyalcin.work` (D26). The Pages Function forwards `Origin` unchanged.
   - Development: `http://localhost:5173`. The Vite proxy forwards `Origin` unchanged.
 - **Failure:** a missing or mismatched `Origin` returns `403`. Non-browser clients (curl, tests) must send the header explicitly.
 - **Why both SameSite and Origin checks:** SameSite works per *site* (the registrable domain), not per origin. The app runs on a subdomain of the portfolio domain, so any other subdomain counts as "same-site", and a compromised sibling could send cookie-bearing requests. Checking the exact origin closes that gap.
@@ -231,7 +232,9 @@ Results are best read as relative values. Comparisons within one user's history 
 - **Logout cannot revoke a token.** The JWT is stateless; logout clears the cookie in the browser, but a token copied before logout stays valid until `exp` (≤ 24 h). The HttpOnly cookie makes copying it hard (no JS access).
   - Post-MVP fix: a `token_version` column on `users`, checked on each request and incremented on logout or password change.
 - **No refresh tokens.** Users log in again after 24 h.
-- **No login rate limiting or account lockout.** Post-MVP: rate limiting at Caddy or in the app.
+- **No login rate limiting or account lockout.**
+  - Rate limiting for login and registration is planned before registration is opened publicly (M7, D26), with a proxy secret header so the public Render URL cannot bypass it. Not implemented yet.
+  - Account lockout is a different mechanism and is not planned.
 - **Results are client-reported.** A modified client can submit fabricated results. The server enforces structural and range validity only.
 
 ## 7. Data model
@@ -317,6 +320,8 @@ backend/
 
 **Configuration** (environment variables): `APP_ENV` (`development` | `production`), `DATABASE_URL`, `ALLOWED_ORIGINS`, `JWT_SECRET`, `JWT_TTL_SECONDS` (86400), `COOKIE_SECURE`. Production rules: section 6.
 
+**Planned production values (D26, set as Render environment variables; nothing exists yet):** `APP_ENV=production`, `COOKIE_SECURE=true`, `ALLOWED_ORIGINS=https://reflexlab.canyalcin.work`, a `DATABASE_URL` for Neon's direct endpoint with `sslmode=require`, and a newly generated `JWT_SECRET` of at least 32 characters stored only as a Render secret. Render's `PORT` handling and the proxy secret are new settings still to be implemented (section 11).
+
 ## 9. Frontend
 
 Built in M1–M6.
@@ -399,42 +404,147 @@ frontend/public/unity/Build/   Unity WebGL output (git-ignored until approved)
 | Vite dev server | On the host (`npm run dev`, port 5173). Proxies `/api` → `127.0.0.1:8000` |
 | Unity | Editor; Development Builds copied into `frontend/public/unity/Build/` |
 
-## 11. Deployment (deferred: nothing is created until the app works locally)
+## 11. Deployment (D26: accepted 2026-12-02; implementation in M7)
 
-**Target architecture (approved)**
+**Status.** The deployment *architecture* is decided (D26, section 12). Nothing has been created yet: no provider account, service, DNS record or secret exists, and the implementation items at the end of this section are open. The earlier AWS target (D14, D16) is superseded; its text is kept at the end of this section for reference.
+
+### Target architecture
 
 ```text
-reflexlab.<portfolio-domain>  ──A record──►  EC2 (Elastic IP)
-                                              └─ docker compose
-                                                  ├─ caddy  (Let's Encrypt TLS, static frontend, /api → api)
-                                                  └─ api    (FastAPI image)
-                                              ──► RDS PostgreSQL (private)
+Browser ──https──► reflexlab.canyalcin.work      (one new CNAME at the existing DNS provider → <project>.pages.dev)
+                   Cloudflare Pages
+                   ├─ static: React build (index.html with SPA fallback, hashed /assets/*)
+                   ├─ static: Unity WebGL production build (/unity/Build/*, Brotli)
+                   └─ Pages Function, /api/* only ──https──► <service>.onrender.com/api/*
+                                                              Render Free web service (existing Dockerfile, Frankfurt)
+                                                              └──TLS──► Neon PostgreSQL 17 (Free, AWS Frankfurt, direct endpoint)
 ```
 
-**Pipeline**
+**Hosting topology**
 
-- **CI/CD:** GitHub Actions builds the images and pushes them to **GHCR**, the preferred registry (D16).
-  - GHCR is used only while GitHub's free usage policy for GitHub Packages fits the zero-cost constraint. The policy is re-checked before M7.
-  - If pricing or policy changes, work stops for the user's decision. There is no automatic fallback to ECR or any other potentially paid service.
-- **Deploy:** AWS SSM Run Command, authenticated through GitHub OIDC. No SSH keys and no long-lived AWS keys.
-- **Migrations:** run as a one-off step before the new containers start: `docker compose run --rm api alembic upgrade head`.
+- **One public origin:** `https://reflexlab.canyalcin.work`. The browser only ever talks to this origin; D1 holds in production, with a Pages Function in the role that Caddy had in D14.
+- **Cloudflare Pages** serves the React build and the Unity WebGL production build as static files.
+- **A Cloudflare Pages Function** proxies `/api/*`, and only `/api/*`, to the API.
+- **Render Free** runs FastAPI from the existing `backend/Dockerfile`. The service's `*.onrender.com` address is an internal upstream for the Pages Function, not a URL for browsers. There is no public `api.` subdomain and no CORS.
+- **Neon Free** provides PostgreSQL 17.
+- **Region:** Frankfurt for Render and Neon (AWS `eu-central-1` at Neon), so the API and the database are close to each other.
+- **DNS:** exactly one new record will be needed, a CNAME `reflexlab` → `<project>.pages.dev` at the portfolio domain's existing DNS provider. The custom domain is added in the Pages project first, then the CNAME. Every existing record of the portfolio domain stays untouched. Pages issues the TLS certificate.
 
-**DNS:** an `A` record for the subdomain at the portfolio domain's existing DNS provider. No Route 53 hosted zone, which costs $0.50/month. Caddy gets TLS certificates from Let's Encrypt for free.
+**Unity build delivery**
+
+- **Built locally** (D11: CI does not build Unity) as a production build with the saved settings: Brotli compression, decompression fallback off, file names not hashed, splash screen on, Code Optimization "BuildTimes". The output folder is named `ReflexLab`, because Unity names the files after it.
+- **Published as a GitHub Release asset**, not committed: Git history stays free of generated binaries. Release assets are public, like the game files on the site.
+- **A small pin file in the repository** records the release tag and the SHA-256 checksum of each file.
+- **GitHub Actions**, after CI passes on `main`, builds the frontend, downloads the pinned build, verifies the checksums and that every file is under 25 MiB, assembles the Pages output and deploys it with **Wrangler** (a Direct Upload Pages project).
+- **Measured in the M7 preflight** (2026-12-02): the production game files total 8.82 MiB; the largest is `*.wasm.br` at 6.55 MiB. Uncompressed, the `.wasm` is 36.67 MiB, above the Pages limit, so compression is required. On a temporary local test server (not Cloudflare), the build started in about 2.3 s when served with `Content-Encoding: br` and the right `Content-Type`, and failed to start without the encoding header.
+- **Headers:** the `.br` files need `Content-Encoding: br` plus `application/wasm`, `application/octet-stream` and `application/javascript`. The first choice is the Pages `_headers` file; whether Pages applies `Content-Encoding` from `_headers` is **not yet known and must be tested on a preview deployment before launch** (open item). If it does not, a Pages Function serves `/unity/Build/*.br` with explicit headers and `encodeBody: "manual"` (the Workers mechanism for pre-compressed bodies). A Unity setting change (decompression fallback) is the last resort and needs approval.
+
+**API proxy and security requirements**
+
+- **Fixed upstream:** the Render URL comes from a server-side Pages environment variable. The request path must start with `/api/`, and the target is always built on that fixed origin, so the Function cannot become an open proxy.
+- **Routing:** `_routes.json` makes only `/api/*` invoke the Function. React routes, Vite assets and Unity files stay static (unlimited free requests) and outside the Function quota.
+- **Forwarding:** method, path, query and body; an allowlist of request headers that includes `Cookie` and `Origin`; `X-Forwarded-For`, `-Proto` and `-Host`.
+- **Responses:** status and body pass through. Every `Set-Cookie` is preserved as a separate header (`getSetCookie()` and `append`), so several cookies are never folded into one. API responses are never cached (`Cache-Control: no-store`). Redirects are not followed blindly (`redirect: "manual"`), because Workers would forward cookies to any redirect target.
+- **Errors:** an unreachable upstream returns a generic `502` JSON body without internal details; the frontend already treats `5xx` as "unavailable" with Retry.
+- **The security model is unchanged:** the cookie stays `HttpOnly`, `SameSite=Strict`, `Path=/api`, host-only on the public origin, and `Secure` (`COOKIE_SECURE=true`). The Origin check uses `ALLOWED_ORIGINS=https://reflexlab.canyalcin.work`, and the Function forwards the browser's `Origin` unchanged. No CORS is needed.
+- **The public Render URL must not bypass Cloudflare-side controls.** The cookie is never sent to it and the Origin check blocks cross-site browser writes, but scripts can call it directly. Two requirements, planned and **not yet implemented**: a **proxy secret header** that the Function adds and the backend requires (except for the liveness endpoint), and **rate limiting on login and registration** before registration is opened publicly.
+
+**Database and migrations**
+
+- **Connection:** Neon's direct (non-pooler) endpoint with TLS (`sslmode=require`), using the existing SQLAlchemy 2.x and psycopg 3 stack. `pool_pre_ping=True` (already set) reconnects after Neon suspends idle connections; a connect timeout is to be added.
+- **Migrations:** Alembic, as today. For the initial single-instance deployment the proposed strategy is to run `alembic upgrade head` before starting the application in the Render start command, because Render Free has no pre-deploy step. This is subject to the implementation review.
+- **Rules:**
+  - migrations must be backward-compatible (expand, then contract in a later release), because the previous version keeps serving until the new one is healthy;
+  - a Neon snapshot is taken before every deployment that contains a migration;
+  - rollbacks (Render's or Pages') never reverse a database migration.
+
+**Operational constraints: free-tier snapshot, checked on 2026-12-02**
+
+These limits come from the providers' official pages on that date. They can change and **must be checked again before the actual deployment** and at every later release.
+
+| Service | Limits relevant to ReflexLab |
+|---|---|
+| Render Free web service | Spins down after 15 minutes without inbound traffic; spin-up takes about one minute. 750 free instance hours per workspace and month; when they run out, all free services are suspended until the next month. 0.1 CPU and 512 MB RAM; may be restarted at any time; ephemeral filesystem, no persistent disk, no shell. 5 GB of included outbound bandwidth per month (Hobby workspace); without a payment method, exceeding it suspends the services until the next month (with one: $0.15/GB). `PORT` defaults to 10000 and the app must bind `0.0.0.0`. Pre-deploy commands are a paid feature. (Free Render Postgres expires after 30 days and is not used.) |
+| Neon Free | 100 CU-hours of compute per project and month; 1 GB storage per project; 5 GB public network transfer per project and month. Scale to zero after 5 minutes, which cannot be disabled; waking usually takes a few hundred milliseconds, and idle connections are closed on suspend. Restore history of 6 hours (1 GB of changes) and 1 manual snapshot. Exhausting compute or transfer suspends the compute until the next billing period; a full storage quota makes writes fail; none of these limits delete data |
+| Cloudflare Pages Free | 25 MiB per file, 20,000 files per site. Static requests are free and unlimited. Functions count toward the Workers Free quota: 100,000 requests per day and 10 ms CPU per request. `_routes.json` allows at most 100 rules. A Direct Upload project cannot be switched to Git integration later |
+| GitHub Releases | Each asset under 2 GiB, up to 1,000 assets per release, no limit on total size or bandwidth |
+
+**Consequences of these limits:**
+
+- **Nothing may keep Neon awake.** A 0.25 CU compute running all month needs about 186 CU-hours, more than the 100 included, so the database would be suspended in mid-month. Render's health check and any uptime monitor therefore use a liveness endpoint without database access (`/api/health/live`, planned; contract §4).
+- **Cold starts are accepted at first.** The first request after an idle period can take about a minute. The frontend's "unavailable" and Retry paths already handle it; a clearer "waking up" message is planned. A keep-awake ping is not used initially.
+- **Argon2 on a small instance.** Password hashing (64 MiB, 3 passes, 4 lanes per hash) runs in parallel threads; on 512 MB and 0.1 CPU, a few concurrent logins could exhaust memory. A concurrency limit and measurements on Render are planned; the parameters stay unchanged unless approved.
 
 **Cost policy: the user decides any spend**
 
-- Nothing is purchased or created without explicit approval.
-- An AWS Budgets alert is set at $1 before any resource is created.
-- Free-tier eligibility depends on the AWS account's creation date:
-  - **Accounts opened from 15 July 2025:** credit-based Free plan, up to $200 in credits, ending after 6 months or when the credits run out.
-  - **Older accounts:** the legacy 12-month allowances, which may already have expired.
-- The fallback that lowers cost is Postgres in a container on the same EC2 instance instead of RDS. It trades managed backups for roughly half the monthly cost. It is decided at deployment time.
+- No paid resource is created without explicit approval.
+- No payment method is added to any provider by default, and no plan is upgraded automatically.
+- If a provider's terms or pricing change, or a deployment would incur a cost, work stops for the user's decision. There is no automatic switch to a paid alternative.
+
+**Data policy**
+
+- Production PostgreSQL starts empty.
+- Local development and test data are not migrated to production.
+- Local Docker volumes and the local PostgreSQL data stay untouched by deployment work.
+
+### Implementation items (M7, not yet done)
+
+| Item | Stage ([plan](development-plan.md#m7-deployment-day-10)) | Status |
+|---|---|---|
+| Confirm on a preview deployment that Pages delivers `Content-Encoding: br` and the right `Content-Type` from `_headers`; otherwise use the Pages Function fallback for `/unity/Build/*.br` | 6 | To verify |
+| Release packaging of the Unity build and the pin-file format (tag, SHA-256, size check) | 4 | Open |
+| Unity file names with `.br` in `unityLoader.ts`, configurable by environment (local development keeps the uncompressed Development Build) | 3 | Open |
+| Render `$PORT` handling and proxy headers in the start command; `alembic upgrade head` before start | 2 | Open |
+| `GET /api/health/live` (no database access) | 2 | Open |
+| Argon2 concurrency limit; performance and memory measurements on Render | 2, 6 | Open |
+| Proxy secret: generation (provider secrets only) and validation in the backend | 2, 5 | Open |
+| Rate limiting for login and registration | 2 | Open |
+| Production Content Security Policy and other security headers (`_headers`), tested with Unity | 3, 6 | Open |
+| Whether `/api/docs` is hidden in production | 2 | Decision pending |
+| Database backups (`pg_dump`, private storage), automation and restore tests | 5–7 | Open |
+| Privacy notice and any applicable legal requirements | 7 | Decision pending |
+| Identify the DNS provider of `canyalcin.work`; configure the CNAME | 7 | Open |
+
+### Superseded target (D14, D16), kept for reference
+
+This was the approved deployment target until 2026-12-02. D26 supersedes it: no EC2, Compose in production, Caddy, RDS, GHCR, SSM or AWS budget alert is used. What stays valid: one public origin (D1), migrations as an explicit step before the new code serves, no paid DNS (one record at the existing provider), and the rule that the user decides any spend and that nothing switches automatically to a paid service.
+
+> **Target architecture (approved)**
+>
+> ```text
+> reflexlab.<portfolio-domain>  ──A record──►  EC2 (Elastic IP)
+>                                               └─ docker compose
+>                                                   ├─ caddy  (Let's Encrypt TLS, static frontend, /api → api)
+>                                                   └─ api    (FastAPI image)
+>                                               ──► RDS PostgreSQL (private)
+> ```
+>
+> **Pipeline**
+>
+> - **CI/CD:** GitHub Actions builds the images and pushes them to **GHCR**, the preferred registry (D16).
+>   - GHCR is used only while GitHub's free usage policy for GitHub Packages fits the zero-cost constraint. The policy is re-checked before M7.
+>   - If pricing or policy changes, work stops for the user's decision. There is no automatic fallback to ECR or any other potentially paid service.
+> - **Deploy:** AWS SSM Run Command, authenticated through GitHub OIDC. No SSH keys and no long-lived AWS keys.
+> - **Migrations:** run as a one-off step before the new containers start: `docker compose run --rm api alembic upgrade head`.
+>
+> **DNS:** an `A` record for the subdomain at the portfolio domain's existing DNS provider. No Route 53 hosted zone, which costs $0.50/month. Caddy gets TLS certificates from Let's Encrypt for free.
+>
+> **Cost policy: the user decides any spend**
+>
+> - Nothing is purchased or created without explicit approval.
+> - An AWS Budgets alert is set at $1 before any resource is created.
+> - Free-tier eligibility depends on the AWS account's creation date:
+>   - **Accounts opened from 15 July 2025:** credit-based Free plan, up to $200 in credits, ending after 6 months or when the credits run out.
+>   - **Older accounts:** the legacy 12-month allowances, which may already have expired.
+> - The fallback that lowers cost is Postgres in a container on the same EC2 instance instead of RDS. It trades managed backups for roughly half the monthly cost. It is decided at deployment time.
+
+**Sources for the snapshot (2026-12-02):** [Render free instances](https://render.com/docs/free), [Render outbound bandwidth](https://render.com/docs/outbound-bandwidth), [Render web services (`PORT`)](https://render.com/docs/web-services), [Render pre-deploy on paid plans](https://render.com/docs/deploy-rails-8), [Neon plans](https://neon.com/docs/introduction/plans), [Neon connection latency](https://neon.com/docs/connect/connection-latency), [Neon connection pooling](https://neon.com/docs/connect/connection-pooling), [Cloudflare Pages limits](https://developers.cloudflare.com/pages/platform/limits/), [Pages Functions routing](https://developers.cloudflare.com/pages/functions/routing/), [Pages headers](https://developers.cloudflare.com/pages/configuration/headers/), [Pages Direct Upload](https://developers.cloudflare.com/pages/get-started/direct-upload/), [Workers limits](https://developers.cloudflare.com/workers/platform/limits/), [Workers Headers](https://developers.cloudflare.com/workers/runtime-apis/headers/), [Workers Response](https://developers.cloudflare.com/workers/runtime-apis/response/), [GitHub releases](https://docs.github.com/en/repositories/releasing-projects-on-github/about-releases), [Unity web deployment](https://docs.unity3d.com/Manual/webgl-deploying.html).
 
 ## 12. Decision log
 
 | # | Decision | Alternatives considered | Rationale |
 |---|---|---|---|
-| D1 | Single origin (proxy in dev, Caddy in prod) | Separate API domain with CORS | No CORS, simple cookie auth, Unity needs no URL |
+| D1 | Single origin (proxy in dev, Caddy in prod). *Production proxy updated by D26: a Cloudflare Pages Function instead of Caddy; the single origin itself is unchanged* | Separate API domain with CORS | No CORS, simple cookie auth, Unity needs no URL |
 | D2 | Unity emits results; React owns API calls | Unity calls the API with a token | Unity stays free of auth and secrets; one HTTP client; testable boundary |
 | D3 | Canvas-scoped CustomEvent bridge, own loader | `react-unity-webgl` | No dependency; full lifecycle control; Unity 6 compatibility in our hands |
 | D4 | HttpOnly SameSite=Strict JWT cookie + Origin check | Bearer token in `localStorage` | Not readable by XSS; Origin check covers same-site sibling subdomains |
@@ -444,12 +554,12 @@ reflexlab.<portfolio-domain>  ──A record──►  EC2 (Elastic IP)
 | D8 | `text` + CHECK for outcome | Native ENUM | Easier Alembic migrations |
 | D9 | Rule ranges validated in the API (versioned), structure in the DB | Everything in the DB | Game rules can evolve without migrating history |
 | D10 | camelCase JSON on the wire | snake_case on the wire | Natural for TS and the Unity payload; one alias generator in Pydantic |
-| D11 | Unity build not built in CI; prod build committed after approval | GameCI | Licence setup and 10–20 min builds outweigh the benefit |
-| D12 | Dev builds for integration; compression unchanged for now | Change compression now | User decision: compression and headers decided at deployment |
+| D11 | Unity build not built in CI; prod build committed after approval. *Delivery updated by D26: production builds are published as GitHub Release assets and pinned in the repository, not committed; Unity is still not built in CI* | GameCI | Licence setup and 10–20 min builds outweigh the benefit |
+| D12 | Dev builds for integration; compression unchanged for now. *Compression resolved by D26: Brotli is approved for production builds. Still open: delivery of `Content-Encoding: br` and the MIME types through Cloudflare Pages, until the preview deployment is tested (section 13); the M7 preflight tested the headers only on a temporary local server* | Change compression now | User decision: compression and headers decided at deployment |
 | D13 | Python 3.13 pinned via uv | System Python 3.15 | Library wheel availability; local/Docker parity |
-| D14 | EC2 + Compose + Caddy + RDS | ECS/Fargate, CloudFront + S3 | Least infrastructure for a single-developer MVP |
+| D14 | **Superseded by D26 (2026-12-02).** Original decision: EC2 + Compose + Caddy + RDS. No longer applies: EC2, Compose in production, Caddy, RDS and the SSM deploy. Still valid: one public origin, migrations as an explicit step, one DNS record at the existing provider | ECS/Fargate, CloudFront + S3 | Least infrastructure for a single-developer MVP |
 | D15 | Every outcome counts toward exactly 5 attempts | Repeat attempts after false starts | User decision; simpler and predictable session length |
-| D16 | GHCR is the preferred container registry | Amazon ECR, other registries | Preferred only while GitHub's free usage policy for GitHub Packages fits the zero-cost constraint; re-verified before M7. If pricing or policy changes: **stop and ask the user** before switching. Never switch automatically to ECR or any other potentially paid service. |
+| D16 | **Superseded by D26 (2026-12-02).** Original decision: GHCR is the preferred container registry. No longer applies: D26 needs no container registry (Render builds the existing Dockerfile). Still valid as a general rule for every provider: stop and ask before any switch when pricing or policy changes, and never switch automatically to a potentially paid service | Amazon ECR, other registries | Preferred only while GitHub's free usage policy for GitHub Packages fits the zero-cost constraint; re-verified before M7. If pricing or policy changes: **stop and ask the user** before switching. Never switch automatically to ECR or any other potentially paid service. |
 | D17 | oxlint for frontend linting (approved) | ESLint + typescript-eslint + plugins | The current Vite `react-ts` template ships oxlint: one dependency instead of about 5. The React plugin is enabled explicitly in `.oxlintrc.json`; `react/rules-of-hooks`, `react/exhaustive-deps` and the `correctness` category are errors, verified with a failing probe file. `npm run lint` also fails on warnings. |
 | D18 | Explicit minimal FastAPI dependencies (approved): `fastapi`, `uvicorn[standard]`; dev `httpx2`; `email-validator` added in M2 | `fastapi[standard]` (never installed) | The extra now also installs the OpenTelemetry SDK and exporter, Jinja2, multipart parsing and CLI tooling, none of which is used |
 | D19 | One persistent Unity instance per page load: created lazily on the first `/play` visit, then hidden and paused, never recreated (approved, option A) | Recreate per visit; full page load for `/play` | Unity's `Quit()` retains about 67 MB of WebAssembly memory per instance. Measured with D19: 1 instance and a flat JS heap across repeated visits |
@@ -459,17 +569,20 @@ reflexlab.<portfolio-domain>  ──A record──►  EC2 (Elastic IP)
 | D23 | Client auth state in a module-level store with `useAuth()` (`useSyncExternalStore`); states `unknown`, `anonymous`, `authenticated`, `unavailable`; `/api/auth/me` once at startup with a manual Retry; a `401` sets `anonymous` (user decision, M4) | React Context provider; an auth library; a token in browser storage | Same pattern as `unityHost` and `playSession`, and readable by the play-flow store outside React. `unavailable` keeps a server outage from looking like a logout. The HttpOnly cookie stays the only credential |
 | D24 | History and statistics (user decision, M5): the dashboard (`/`) is public, with an introduction and Play for guests and personal statistics only for logged-in users; `/history` and `/history/:id` use `RequireAuth` (`unknown`: wait; `unavailable`: error with Retry, no redirect; `anonymous`: redirect to `/login` with the protected location as target, also after logout on a protected page; `authenticated`: the page), and login returns there. History ordered `created_at DESC, id DESC`, 20 per page with `?page=N` in the URL. Metrics over the caller's data only, computed at read time: best = minimum, average = mean of all valid attempts (weighted by attempt), median of all valid attempts, outcome counts over all attempts, M4's half-up rounding; valid rate `validCount / attemptCount` (0% without attempts). Trend: a hand-written SVG line of the 20 most recent session averages with gaps for sessions without valid attempts. The UI health line is removed (`/api/health` stays) | Dashboard behind login; infinite scroll or keyset pagination; average of session averages; a chart library; stored aggregates | Guests keep the open play flow (D22) without seeing private data. `unavailable` must not look like a logout (D23). A page number in the URL survives reload and back. Attempt-weighted metrics give every valid reaction the same weight, so a session with one valid attempt cannot skew the average. A small hand-written SVG needs no dependency, and computing at read time can never go stale |
 | D25 | Visual polish, UX and error handling (user decision, M6): **design tokens** as CSS custom properties with an instrument-like identity taken from the game (slate surfaces, signal green as the single accent, green/red/amber outcome colours always with text labels, tabular figures), WCAG AA in both themes; **themes** follow `prefers-color-scheme`, overridable by a header control (System, Light, Dark) stored in `localStorage` (`reflexlab-theme`, display preference only) and applied before the first paint; **one 640 px breakpoint**: two-row header, 4:5 game container on narrow portrait screens capped to the viewport height (16:9 otherwise), compact history table with fewer columns and in-container scrolling only; **accessibility**: skip link, labelled nav, visible focus rings, a title per route, scroll to top on push and replace navigations; **error handling**: an error boundary around the routed content (generic fallback, console-only details, reset on navigation), a Unity load-failure message with Retry through the existing host, and an `expired` reason on `anonymous` after a `401` to a request made while `authenticated`, explained on the login page (never after logout, a startup `401` or a guest; network errors and `5xx` never set `anonymous`); a timing disclaimer on the play page; real Unity loading progress from `onProgress` (indeterminate if none); loading placeholders that reserve the content's space; a README with a Mermaid diagram and screenshots. No new dependencies; Unity, the bridge, D19, D22, D23 (apart from the reason) and D24 unchanged | A CSS framework or UI library; dark-only; System-only themes without a toggle; a stacked-card history on phones; Unity-side text or palette changes; fabricated loading percentages; a `?expired=1` URL flag | The app already had the right behaviour but read like an unstyled document and overflowed on phones. Tokens and one breakpoint fix both with plain CSS. A taller container makes Unity's screen-size-scaled UI readable without a rebuild. A real table keeps its semantics on phones. The `expired` reason in the store needs no URL state and leaves every M4/M5 rule intact. A theme override is a common user expectation and costs one key in `localStorage` with no data in it |
+| D26 | Deployment architecture (user decision, M7; accepted 2026-12-02; supersedes D14 and D16, updates D1, D11 and D12): one public origin `https://reflexlab.canyalcin.work`. **Cloudflare Pages** serves the React build and the Unity production build; a **Pages Function** proxies only `/api/*` (`_routes.json`) to **FastAPI on Render Free** (existing Dockerfile, Frankfurt) with a fixed upstream from a server-side variable, `Cookie`/`Origin` forwarding, every `Set-Cookie` preserved, no caching and no open proxy; **Neon Free** PostgreSQL 17 (Frankfurt, direct endpoint, TLS). The cookie, SameSite, Path, Secure and Origin model is unchanged and no CORS is added. **Unity delivery:** local production builds published as GitHub Release assets, pinned by tag and SHA-256 in the repository; GitHub Actions verifies checksums and the 25 MiB per-file limit, assembles and deploys with Wrangler. Unity settings unchanged (Brotli, no decompression fallback, unhashed names, splash on); delivery of `Content-Encoding: br` and the MIME types through Cloudflare Pages stays open until the preview deployment is tested. **Migrations:** `alembic upgrade head` before the app starts (proposed; subject to implementation review), backward-compatible changes only, a Neon snapshot before migration deploys, rollbacks never reverse migrations. **Planned requirements, not yet implemented:** a proxy secret header and rate limiting so the public Render URL cannot bypass Cloudflare-side controls, a database-free liveness endpoint, an Argon2 concurrency limit. Production starts with an empty database; no local data is migrated. No paid resource, payment method or automatic upgrade without approval. Free-tier limits as of 2026-12-02 and the open implementation items: section 11 | D14/D16 (EC2 + Caddy + RDS, GHCR); a separate `api.` subdomain with CORS; committing Unity builds to Git; Pages' Git integration; R2 for Unity files; Koyeb, Cloud Run, Railway, Fly.io; Supabase | Keeps D1 and the whole cookie and Origin model without CORS. The site and the game load from a CDN without cold starts; only the API sleeps. Neon keeps data within its limits instead of expiring it. Git history stays free of binaries, and every deploy runs after CI with a verified, pinned Unity build. Standard pieces (a Docker image, Postgres, static files) keep a later move to another provider a configuration change. $0 per month |
 
 ## 13. Open items
 
 | Item | Resolve by |
 |---|---|
 | ~~WebGL input timestamp accuracy~~ | Resolved in the M1 spike: `InputAction.CallbackContext.time` matches the browser event's `timeStamp` within about 2 ms, uses the same clock as `Time.realtimeSinceStartupAsDouble`, and has 1 ms granularity. This is internal consistency only; physical display and input latency were not measured. |
-| ~~Development build compression vs. Vite dev server~~ | Resolved in the M1 spike: Development Builds are written uncompressed despite the Brotli setting, so Vite serves them as is. Production compression is still a Milestone 7 decision. |
+| ~~Development build compression vs. Vite dev server~~ | Resolved in the M1 spike: Development Builds are written uncompressed despite the Brotli setting, so Vite serves them as is. Production compression was decided in D26 (Brotli). |
 | ~~Unity instance memory retained after `Quit()`~~ | Resolved by D19 (persistent instance) |
 | ~~Unused `com.unity.feature.2d` members~~ | Kept intentionally (D21) |
 | ~~Unity package audit~~ | Done; removals in D20 |
-| AWS account eligibility and acceptable monthly cost; RDS vs. Postgres container | Before Milestone 7 |
-| Production compression format and Caddy headers | Milestone 7 |
-| Unity's "Made with Unity" splash screen (Player Setting): keep or disable. Input and `ready` already wait for it | Milestone 7 |
+| ~~AWS account eligibility and acceptable monthly cost; RDS vs. Postgres container~~ | Resolved by D26: no AWS; Render Free and Neon Free at $0 |
+| ~~Production compression format and Caddy headers~~ | Compression resolved by D26: Brotli production builds; no Caddy. Header delivery on Cloudflare Pages is the separate open item below |
+| Cloudflare Pages delivers `Content-Encoding: br` and the right `Content-Type` for the Unity `.br` files (from `_headers`, or the Pages Function fallback). Open: so far tested only on a temporary local server, not on Cloudflare | M7 preview deployment (section 11) |
+| ~~Unity's "Made with Unity" splash screen (Player Setting): keep or disable~~ | Decided for the initial deployment (D26): kept enabled. Input and `ready` already wait for it. Revisiting it after launch is optional and does not block deployment |
+| The M7 implementation items: Render `PORT`, the liveness endpoint, the Argon2 limit, the proxy secret, rate limiting, CSP, `/api/docs` in production, backups, privacy notice, DNS | M7 (section 11) |
 | ~~Is the GitHub repository public?~~ | Yes. Standard `ubuntu-latest` runners at no cost |
