@@ -1,5 +1,8 @@
+import hmac
+import ipaddress
 import uuid
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable, Iterator
+from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from functools import lru_cache
 from typing import Annotated
@@ -15,6 +18,7 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 
 from app.config import Settings
 from app.db import get_db
+from app.limits import ConcurrencyLimiter, SlidingWindowRateLimiter, SlotUnavailable
 from app.models import User
 
 # ---- Origin validation ------------------------------------------------------------------------
@@ -47,6 +51,105 @@ class OriginCheckMiddleware:
         await self.app(scope, receive, send)
 
 
+# ---- Proxy secret (D26) -----------------------------------------------------------------------
+
+PROXY_SECRET_HEADER = b"x-reflexlab-proxy-secret"
+CLIENT_IP_HEADER = "x-reflexlab-client-ip"
+LIVENESS_PATH = "/api/health/live"
+
+
+class ProxySecretMiddleware:
+    """Only requests that come through the Cloudflare Pages Function reach the API (D26).
+
+    When a secret is configured (always in production), every HTTP request must carry exactly one
+    X-ReflexLab-Proxy-Secret header with that value; the only exception is GET /api/health/live,
+    which Render's health check calls directly. The comparison is constant-time, the response is
+    the same for a missing, wrong or duplicated header, and the header is removed from the request
+    before the application sees it, so nothing downstream can log it. Without a secret (local
+    development) the middleware does nothing.
+    """
+
+    def __init__(self, app: ASGIApp, secret: str | None) -> None:
+        self.app = app
+        self.secret = secret.encode() if secret else None
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if self.secret is not None and scope["type"] == "http":
+            is_liveness = scope["method"] == "GET" and scope["path"] == LIVENESS_PATH
+            supplied = [value for name, value in scope["headers"] if name == PROXY_SECRET_HEADER]
+            authorised = len(supplied) == 1 and hmac.compare_digest(supplied[0], self.secret)
+            if not (authorised or is_liveness):
+                response = JSONResponse({"detail": "Forbidden"}, status_code=403)
+                await response(scope, receive, send)
+                return
+            if supplied:
+                headers = [(n, v) for n, v in scope["headers"] if n != PROXY_SECRET_HEADER]
+                scope = {**scope, "headers": headers}
+        await self.app(scope, receive, send)
+
+
+def client_ip_key(request: Request) -> str:
+    """The client address used for rate limiting.
+
+    Behind the proxy (a proxy secret is configured, so ProxySecretMiddleware has already verified
+    the request), the address comes from X-ReflexLab-Client-IP, which the Pages Function sets from
+    Cloudflare's own connection data. It must be a valid IP address; IPv6 addresses are grouped by
+    their /64 prefix, the usual allocation for one subscriber. X-Forwarded-For, X-Real-IP and any
+    other forwarded header are never trusted. Without a proxy secret (local development), the
+    socket peer address is used.
+    """
+    settings: Settings = request.app.state.settings
+    if settings.proxy_auth_secret is None:
+        return request.client.host if request.client else "unknown"
+    raw = request.headers.get(CLIENT_IP_HEADER, "").strip()
+    try:
+        address = ipaddress.ip_address(raw)
+    except ValueError:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, detail="Bad request") from None
+    if isinstance(address, ipaddress.IPv6Address):
+        if address.ipv4_mapped is not None:
+            return str(address.ipv4_mapped)
+        return str(ipaddress.IPv6Network((address, 64), strict=False))
+    return str(address)
+
+
+# ---- Rate limiting (login, registration) ------------------------------------------------------
+
+TOO_MANY_ATTEMPTS = "Too many attempts. Try again later."
+
+
+def build_rate_limiters(settings: Settings) -> dict[str, SlidingWindowRateLimiter]:
+    return {
+        "login": SlidingWindowRateLimiter(
+            settings.login_rate_limit_attempts, settings.login_rate_limit_window_seconds
+        ),
+        "register": SlidingWindowRateLimiter(
+            settings.register_rate_limit_attempts, settings.register_rate_limit_window_seconds
+        ),
+    }
+
+
+def rate_limited(name: str) -> Callable[[Request], None]:
+    """Dependency: count an attempt for the client and reject with 429 over the limit.
+
+    Every attempt counts, successful or not, and the check runs before any password hashing, so
+    a rejected request costs almost nothing. The response is the same whether or not the account
+    exists.
+    """
+
+    def dependency(request: Request) -> None:
+        limiter: SlidingWindowRateLimiter = request.app.state.rate_limiters[name]
+        retry_after = limiter.hit(client_ip_key(request))
+        if retry_after is not None:
+            raise HTTPException(
+                status.HTTP_429_TOO_MANY_REQUESTS,
+                detail=TOO_MANY_ATTEMPTS,
+                headers={"Retry-After": str(retry_after)},
+            )
+
+    return dependency
+
+
 # ---- Passwords (Argon2id) ---------------------------------------------------------------------
 
 _password_hash = PasswordHash((Argon2Hasher(),))
@@ -74,6 +177,53 @@ def verify_against_dummy(password: str) -> None:
 def prepare_password_hashing() -> None:
     """Build the dummy hash at startup, so the first unknown-user login is not slower."""
     _dummy_hash()
+
+
+SERVICE_BUSY = "The service is busy. Try again in a moment."
+SERVICE_BUSY_RETRY_AFTER_SECONDS = 5
+
+
+class PasswordHashing:
+    """Argon2 operations with bounded concurrency.
+
+    Each hash or verification needs 64 MiB and runs truly in parallel (argon2-cffi releases the
+    GIL), so on a 512 MB instance a burst of logins could exhaust memory. A request that waits too
+    long for a slot gets 503 with Retry-After instead of queueing without bound. The Argon2
+    parameters themselves are unchanged.
+    """
+
+    def __init__(self, limiter: ConcurrencyLimiter) -> None:
+        self.limiter = limiter
+
+    @contextmanager
+    def _slot(self) -> Iterator[None]:
+        try:
+            with self.limiter.slot():
+                yield
+        except SlotUnavailable:
+            raise HTTPException(
+                status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail=SERVICE_BUSY,
+                headers={"Retry-After": str(SERVICE_BUSY_RETRY_AFTER_SECONDS)},
+            ) from None
+
+    def hash(self, password: str) -> str:
+        with self._slot():
+            return hash_password(password)
+
+    def verify(self, password: str, password_hash: str) -> bool:
+        with self._slot():
+            return verify_password(password, password_hash)
+
+    def verify_against_dummy(self, password: str) -> None:
+        with self._slot():
+            verify_against_dummy(password)
+
+
+def build_password_hashing(settings: Settings) -> PasswordHashing:
+    return PasswordHashing(
+        ConcurrencyLimiter(settings.password_hash_concurrency, settings.password_hash_wait_seconds)
+    )
 
 
 # ---- JWT (HS256, fixed) -----------------------------------------------------------------------
@@ -143,6 +293,10 @@ def clear_auth_cookie(response: Response, settings: Settings) -> None:
 
 def get_app_settings(request: Request) -> Settings:
     return request.app.state.settings
+
+
+def get_password_hashing(request: Request) -> PasswordHashing:
+    return request.app.state.password_hashing
 
 
 def current_user(

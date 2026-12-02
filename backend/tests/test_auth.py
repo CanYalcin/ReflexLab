@@ -137,6 +137,19 @@ def test_login_succeeds_and_sets_cookie(client: TestClient) -> None:
     assert client.get("/api/auth/me").json()["email"] == EMAIL
 
 
+def test_login_returns_the_same_user_representation_as_register_and_me(
+    client: TestClient,
+) -> None:
+    registered = register(client).json()
+    client.cookies.clear()
+
+    response = login(client)
+
+    assert response.status_code == 200
+    assert response.json() == registered  # id, email and createdAt, values unchanged
+    assert client.get("/api/auth/me").json() == registered  # the cookie names the same user
+
+
 def test_login_email_is_case_insensitive(client: TestClient) -> None:
     register(client)
     client.cookies.clear()

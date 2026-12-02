@@ -19,7 +19,7 @@ Read before working on a feature:
 | M4 Sessions end to end | ✅ Merged (PR #5 design, PR #6 code) |
 | M5 Statistics and history | ✅ Merged (PR #7 design, PR #8 code) |
 | M6 Visual polish, UX and error handling | ✅ Merged (PR #9 design, PR #10 code) |
-| **M7 Deployment** | **Stage 1 of 7 (architecture and documentation, D26) on `m7/deployment-architecture`; nothing deployed or created yet** ([plan](docs/development-plan.md#m7-deployment-day-10)) |
+| **M7 Deployment** | **Stage 1 merged (PR #11); stage 2 (backend production preparation) implemented on `m7/backend-production-prep`, awaiting review; nothing deployed or created yet** ([plan](docs/development-plan.md#m7-deployment-day-10)) |
 
 ## Essentials (details in the linked docs)
 
@@ -51,7 +51,8 @@ Read before working on a feature:
 - **M7 deployment architecture (D26, accepted; implementation not started):**
   - One public origin, `https://reflexlab.canyalcin.work`: Cloudflare Pages serves React and the Unity production build; a Pages Function proxies only `/api/*` to FastAPI on Render Free (existing Dockerfile, Frankfurt); Neon Free PostgreSQL (Frankfurt, direct endpoint, TLS). The cookie, SameSite, Path, Secure and Origin model stays as it is; no `api.` subdomain, no CORS.
   - Unity production builds are made locally, published as GitHub Release assets and pinned in the repository (tag, SHA-256); a GitHub Actions workflow verifies them and deploys with Wrangler. Unity binaries are never committed.
-  - Planned, not implemented: `/api/health/live`, Render `$PORT` handling, an Argon2 concurrency limit, a proxy secret header, login/registration rate limiting, the production CSP. Migrations: `alembic upgrade head` before start (proposed), backward-compatible only, a Neon snapshot first.
+  - Backend side done in stage 2 (tested, not deployed): the container listens on `${PORT:-8000}`; `GET /api/health/live` without database access; API docs off in production by default (`API_DOCS_ENABLED`); a 10 s Neon connect timeout; at most 2 Argon2 operations at once (`503` + `Retry-After` when busy); the proxy secret (`PROXY_AUTH_SECRET`, header `X-ReflexLab-Proxy-Secret`, required in production) and rate limiting for login and registration keyed by `X-ReflexLab-Client-IP`, trusted only after the secret check ([architecture §6](docs/architecture.md#6-authentication-and-security)).
+  - Still open: the Pages Function (it must send both proxy headers), migrations at startup (`alembic upgrade head`, proposed; not in the container command), the production CSP, Render measurements. Migrations stay backward-compatible only, with a Neon snapshot first.
   - Production starts with an empty database; local data and Docker volumes are never migrated or touched. Free-tier limits (snapshot of 2026-12-02) and open items: [architecture §11](docs/architecture.md#11-deployment-d26-accepted-2026-12-02-implementation-in-m7).
 
 ## Technology stack (exact versions in the lockfiles)
@@ -137,6 +138,7 @@ npm run build
 
 - Use `127.0.0.1`, not `localhost`, for local Postgres and API URLs. `localhost` resolves to `::1` first, and the IPv4-only port mappings then stall until timeout.
 - **After every Unity WebGL build**, `ProjectSettings.asset` gains a stale `preloadedAssets` entry for `InputSystem_Actions`: the Input System adds it for the build, Unity saves it, and the removal happens only in memory. Never commit it; run File › Save Project (or `AssetDatabase.SaveAssets()`) to write back `preloadedAssets: []`.
+- **Proxy secret locally:** leave `PROXY_AUTH_SECRET` unset. When it is set, every request except `GET /api/health/live` needs the `X-ReflexLab-Proxy-Secret` header, which the Vite dev proxy does not send.
 - **Auth locally:** `JWT_SECRET` is optional in development. Without it the API uses a random per-process secret, so sessions end whenever the API reloads; set it in `.env` to keep them. Production refuses to start without a 32+ character secret and `COOKIE_SECURE=true`.
 - **Manual API calls** (curl and the like) must send `Origin: http://localhost:5173` on POST requests, or they get 403.
 - Open the app at `http://localhost:5173`. That is the origin the API allows; `127.0.0.1:5173` would fail the Origin check on POSTs.
@@ -146,9 +148,9 @@ npm run build
 
 ## Validation (run all before asking to commit a milestone)
 
-| Suite | Command | Expected (after M6) |
+| Suite | Command | Expected (after M7 stage 2) |
 |---|---|---|
-| Backend | `cd backend && uv run ruff check . && uv run ruff format --check . && uv run pytest` | ruff clean, **172 passed** |
+| Backend | `cd backend && uv run ruff check . && uv run ruff format --check . && uv run pytest` | ruff clean, **265 passed** |
 | Frontend | `cd frontend && npm run lint && npm run typecheck && npm test && npm run build` | clean, **296 passed** (23 files) |
 | Unity | `unity command test run --mode EditMode ...` (Editor open) | **37 passed** (ReactionTest 32, serializer 5) |
 | WebGL | Development Build of `Assets/_Project/Scenes/Game.unity` | succeeds with 0 warnings |

@@ -15,7 +15,7 @@
 | M4 Sessions end to end | 6–7 | ✅ Done (design `320bf68`, merged in PR #5; code `8fd05eb`, merged into `main` in PR #6 as merge commit `5b3fb76`; manual acceptance tests passed) |
 | M5 Statistics and history | 8 | ✅ Done (design `dcc234b`, merged in PR #7; code `4b4caaa`, merged into `main` in PR #8 as merge commit `ff275a3`) |
 | M6 Visual polish, UX and error handling | 9 | ✅ Done (design `e01ffe0`, merged in PR #9; code `f10bc85`, merged into `main` in PR #10 as merge commit `9029770`) |
-| M7 Deployment | 10+ | 📝 Stage 1 of 7 (architecture and documentation, D26) in progress on `m7/deployment-architecture` ([plan](#m7-deployment-day-10)) |
+| M7 Deployment | 10+ | 📝 Stage 1 done (D26, merged in PR #11); stage 2 (backend production preparation) implemented on `m7/backend-production-prep`, awaiting review ([plan](#m7-deployment-day-10)) |
 
 Every milestone ends with:
 
@@ -726,7 +726,7 @@ Built in reviewed steps on `m6/polish-and-error-handling`: E1 (tokens, base styl
 
 ## M7: Deployment (Day 10+)
 
-**Status:** stage 1 (architecture and documentation) is the current task, on branch `m7/deployment-architecture`. Stages 2–7 have not started. No provider account, service, DNS record or secret exists yet.
+**Status:** stage 1 (architecture and documentation) is done (`bfc3601`, merged in PR #11 as `f045c65`). Stage 2 (backend production preparation) is implemented and tested on branch `m7/backend-production-prep`, awaiting review. Stages 3–7 have not started. Nothing is deployed, and no provider account, service, DNS record or secret exists yet.
 
 **Goal:** ReflexLab runs publicly at `https://reflexlab.canyalcin.work` at no cost, with the same single-origin security model as locally, a production Unity build, an empty production database, and repeatable deployments.
 
@@ -750,14 +750,16 @@ Recorded as D26 in [architecture §12](architecture.md#12-decision-log); the det
 
 Each stage ends with a review gate; nothing is committed, pushed or created at a provider without the user's approval.
 
-1. **Architecture and documentation** (current). D26 in the architecture document, D14 and D16 marked superseded, the planned liveness endpoint in the contract, this staged plan, `CLAUDE.md` and the README brought up to date. Documentation only.
-2. **Backend production preparation:**
-   - start command with Render's `$PORT`, proxy headers, and `alembic upgrade head` before the server starts;
-   - `GET /api/health/live` without database access;
-   - Argon2 concurrency limit (parameters unchanged unless approved);
-   - proxy secret validation and rate limiting for login and registration;
-   - a connect timeout for Neon; decide whether `/api/docs` is hidden in production;
-   - tests.
+1. **Architecture and documentation** (✅ done, PR #11). D26 in the architecture document, D14 and D16 marked superseded, the planned liveness endpoint in the contract, this staged plan, `CLAUDE.md` and the README brought up to date. Documentation only.
+2. **Backend production preparation** (implemented and tested on `m7/backend-production-prep`, awaiting review):
+   - ✅ the container listens on Render's `$PORT` (fallback 8000) on `0.0.0.0`; uvicorn's default proxy-header handling kept and documented;
+   - running `alembic upgrade head` before the server starts is **not** in the container command; it is decided at provider setup (stage 5);
+   - ✅ `GET /api/health/live` without database access;
+   - ✅ Argon2 concurrency limit of 2 with `503` and `Retry-After` when busy (parameters unchanged);
+   - ✅ proxy secret validation (`X-ReflexLab-Proxy-Secret`) and the client-IP contract (`X-ReflexLab-Client-IP`);
+   - ✅ rate limiting for login (10 per 15 minutes) and registration (5 per hour), in memory;
+   - ✅ a 10 s connect timeout for Neon; API docs and the OpenAPI schema off by default in production;
+   - ✅ tests: 93 new, 265 in total (including the two review fixes: no secret values in configuration errors, and login releases its database connection before Argon2).
 3. **Frontend and Pages Function preparation:**
    - the `/api/*` Pages Function (fixed upstream, header allowlist, every `Set-Cookie` preserved, no caching, generic `502`), with tests;
    - `_routes.json` limited to `/api/*`;
@@ -789,10 +791,10 @@ Each stage ends with a review gate; nothing is committed, pushed or created at a
 
 - Whether Cloudflare Pages applies `Content-Encoding: br` and the MIME types from `_headers`: to be tested on the preview deployment (stage 6); otherwise the Pages Function fallback. Brotli itself is decided.
 - The exact release packaging and pin-file format.
-- The Render `$PORT` handling, the liveness endpoint, the Argon2 limit and the Render measurements.
-- Proxy secret generation and validation; login and registration rate limiting.
+- Running migrations before the app starts on Render (not in the container command yet).
+- The Argon2 performance and memory measurements on Render.
+- Proxy secret generation and storage, and the Pages Function that sends the proxy headers.
 - The production Content Security Policy.
-- Whether `/api/docs` is hidden in production.
 - Backup automation and restore testing.
 - The privacy notice and any applicable legal requirements.
 - The DNS provider and the CNAME configuration.

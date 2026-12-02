@@ -215,6 +215,19 @@ Results are best read as relative values. Comparisons within one user's history 
 - **Failure:** a missing or mismatched `Origin` returns `403`. Non-browser clients (curl, tests) must send the header explicitly.
 - **Why both SameSite and Origin checks:** SameSite works per *site* (the registrable domain), not per origin. The app runs on a subdomain of the portfolio domain, so any other subdomain counts as "same-site", and a compromised sibling could send cookie-bearing requests. Checking the exact origin closes that gap.
 
+### Production protections (M7.2, D26; implemented and tested in the backend, not deployed)
+
+- **Proxy secret** (`ProxySecretMiddleware`, `PROXY_AUTH_SECRET`):
+  - required in production (at least 32 characters, or startup fails); normally unset in local development, where the middleware does nothing;
+  - when set, every HTTP request needs exactly one `X-ReflexLab-Proxy-Secret` header with the secret, compared in constant time (`hmac.compare_digest`); a missing, wrong or duplicated header gets the same `403 {"detail": "Forbidden"}`;
+  - the only exception is the exact `GET /api/health/live`, which Render's health check calls directly;
+  - the header is removed from the request before the application sees it, and it is never logged;
+  - it runs before the Origin check, so the public `*.onrender.com` address is unusable without the Pages Function.
+- **Client IP for rate limiting:** only when the proxy secret is configured (and therefore already verified) is the client address read, and only from `X-ReflexLab-Client-IP`. It must parse as an IP address (`ipaddress`), otherwise `400`. IPv6 addresses count per `/64`; IPv4-mapped IPv6 counts as IPv4. `X-Forwarded-For`, `X-Real-IP` and any other forwarded header are never trusted. Locally (no secret) the socket peer address is used and the header is ignored.
+- **Rate limiting:** login 10 attempts per client per 15 minutes, registration 5 per hour (configurable). Every attempt counts, successful or not; the check runs before any password hashing. Over the limit: `429` with `Retry-After` and a generic message that never reveals whether an account exists. The limiter is a sliding window in memory with bounded size: right for the single Render instance, but not shared between instances and reset on restart. Account lockout is a different mechanism and is not implemented.
+- **Argon2 concurrency:** at most 2 hash or verify operations at once (`PASSWORD_HASH_CONCURRENCY`), because each takes 64 MiB and they run truly in parallel threads. A request that waits more than 10 s for a slot gets `503` with `Retry-After: 5`. The Argon2 parameters (`m=65536, t=3, p=4`) are unchanged.
+- **Reverse proxy headers:** uvicorn's default stays: forwarded headers are trusted only from `127.0.0.1`, so behind Render's proxy neither the scheme nor the client address can be changed by request headers. The application needs neither for security: cookies are `Secure` by configuration, and the client IP comes only from the authenticated header above.
+
 ### Client-side auth state (M4, D23)
 
 - A module-level auth store with a `useAuth()` hook (`useSyncExternalStore`), like `unityHost` and `playSession`. No Context provider and no auth library.
@@ -233,7 +246,7 @@ Results are best read as relative values. Comparisons within one user's history 
   - Post-MVP fix: a `token_version` column on `users`, checked on each request and incremented on logout or password change.
 - **No refresh tokens.** Users log in again after 24 h.
 - **No login rate limiting or account lockout.**
-  - Rate limiting for login and registration is planned before registration is opened publicly (M7, D26), with a proxy secret header so the public Render URL cannot bypass it. Not implemented yet.
+  - Rate limiting for login and registration is implemented in the backend (M7.2; see Production protections above). It is in memory and per process, so it is not shared between instances and resets on restart.
   - Account lockout is a different mechanism and is not planned.
 - **Results are client-reported.** A modified client can submit fabricated results. The server enforces structural and range validity only.
 
@@ -293,18 +306,21 @@ backend/
   app/
     main.py       app factory (uvicorn app.main:create_app --factory), router wiring,
                   422 handler without echoed input, dummy-hash warm-up at startup
-    config.py     pydantic-settings (APP_ENV, secrets rules)
-    db.py         engine, session dependency, naming convention
+    config.py     pydantic-settings (APP_ENV, secrets rules, production settings of M7.2)
+    db.py         engine (pre-ping, connect timeout), session dependency, naming convention
+    limits.py     in-memory concurrency limiter and sliding-window rate limiter (M7.2)
     models.py     SQLAlchemy models: User, TestSession, ReactionAttempt
     schemas.py    Pydantic models (camelCase aliases on the wire): Credentials, UserOut;
                   SessionCreate (strict: StrictInt, no extra fields), SessionSummary,
                   SessionDetail, SessionPage, RecentSession, Stats
-    security.py   origin-check middleware (M1); hashing, JWT, cookie helpers, current_user (M2)
+    security.py   origin-check middleware (M1); hashing, JWT, cookie helpers, current_user (M2);
+                  proxy-secret middleware, client IP, rate-limit dependency, guarded Argon2 (M7.2)
     routers/      health.py, auth.py, sessions.py (POST, GET list, GET detail), stats.py
     stats.py      half-up rounding, the per-session summary (M4); user_stats aggregation (M5)
   tests/          conftest (Postgres + per-test rollback), auth, tokens, models, config,
-                  health, origin check, sessions, session history, stats, user stats:
-                  172 test runs
+                  health, origin check, sessions, session history, stats, user stats,
+                  liveness and docs, runtime config, password hashing, proxy secret,
+                  rate limits: 265 test runs
 ```
 
 **Implementation**
@@ -320,7 +336,21 @@ backend/
 
 **Configuration** (environment variables): `APP_ENV` (`development` | `production`), `DATABASE_URL`, `ALLOWED_ORIGINS`, `JWT_SECRET`, `JWT_TTL_SECONDS` (86400), `COOKIE_SECURE`. Production rules: section 6.
 
-**Planned production values (D26, set as Render environment variables; nothing exists yet):** `APP_ENV=production`, `COOKIE_SECURE=true`, `ALLOWED_ORIGINS=https://reflexlab.canyalcin.work`, a `DATABASE_URL` for Neon's direct endpoint with `sslmode=require`, and a newly generated `JWT_SECRET` of at least 32 characters stored only as a Render secret. Render's `PORT` handling and the proxy secret are new settings still to be implemented (section 11).
+**Added in M7.2** (defaults suit local development; `.env.example` lists them):
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `PORT` | `8000` | Port the container listens on (`backend/Dockerfile`: `${PORT:-8000}` on `0.0.0.0`). Render sets it; `docker-compose.yml` keeps its own command on 8000 |
+| `API_DOCS_ENABLED` | unset: on in development, off in production | Serves `/api/docs` and `/api/openapi.json`; when off, neither exists (404) |
+| `DATABASE_CONNECT_TIMEOUT_SECONDS` | `10` (1–60) | psycopg `connect_timeout`, passed through SQLAlchemy `connect_args` |
+| `PASSWORD_HASH_CONCURRENCY`, `PASSWORD_HASH_WAIT_SECONDS` | `2`, `10` | Argon2 operations at once, and the longest wait for a slot before `503` |
+| `PROXY_AUTH_SECRET` | unset | Proxy secret; required in production (≥ 32 characters) |
+| `LOGIN_RATE_LIMIT_ATTEMPTS`, `LOGIN_RATE_LIMIT_WINDOW_SECONDS` | `10`, `900` | Login attempts per client per window |
+| `REGISTER_RATE_LIMIT_ATTEMPTS`, `REGISTER_RATE_LIMIT_WINDOW_SECONDS` | `5`, `3600` | Registration attempts per client per window |
+
+- **Engine:** `pool_pre_ping=True` stays and replaces connections Neon closed while idle; it pings only when a connection is taken from the pool, so it never keeps the database awake. `pool_recycle` is not used: pre-ping already covers closed connections, and periodic recycling would only add reconnects. No other pool setting changed.
+
+**Planned production values (D26, set as Render environment variables; nothing exists yet):** `APP_ENV=production`, `COOKIE_SECURE=true`, `ALLOWED_ORIGINS=https://reflexlab.canyalcin.work`, a `DATABASE_URL` for Neon's direct endpoint with `sslmode=require`, a newly generated `JWT_SECRET` and `PROXY_AUTH_SECRET` (at least 32 characters each, stored only as Render secrets; the proxy secret also as a Pages Function secret). `PORT` is set by Render.
 
 ## 9. Frontend
 
@@ -447,12 +477,12 @@ Browser ──https──► reflexlab.canyalcin.work      (one new CNAME at the
 - **Responses:** status and body pass through. Every `Set-Cookie` is preserved as a separate header (`getSetCookie()` and `append`), so several cookies are never folded into one. API responses are never cached (`Cache-Control: no-store`). Redirects are not followed blindly (`redirect: "manual"`), because Workers would forward cookies to any redirect target.
 - **Errors:** an unreachable upstream returns a generic `502` JSON body without internal details; the frontend already treats `5xx` as "unavailable" with Retry.
 - **The security model is unchanged:** the cookie stays `HttpOnly`, `SameSite=Strict`, `Path=/api`, host-only on the public origin, and `Secure` (`COOKIE_SECURE=true`). The Origin check uses `ALLOWED_ORIGINS=https://reflexlab.canyalcin.work`, and the Function forwards the browser's `Origin` unchanged. No CORS is needed.
-- **The public Render URL must not bypass Cloudflare-side controls.** The cookie is never sent to it and the Origin check blocks cross-site browser writes, but scripts can call it directly. Two requirements, planned and **not yet implemented**: a **proxy secret header** that the Function adds and the backend requires (except for the liveness endpoint), and **rate limiting on login and registration** before registration is opened publicly.
+- **The public Render URL must not bypass Cloudflare-side controls.** The cookie is never sent to it and the Origin check blocks cross-site browser writes, but scripts can call it directly. Two requirements close that gap. The **backend side is implemented and tested (M7.2)**: the proxy secret check (every request except the liveness endpoint needs `X-ReflexLab-Proxy-Secret`) and **rate limiting on login and registration** keyed by `X-ReflexLab-Client-IP`, trusted only after the secret is verified (section 6). **Still open (stage 3):** the Pages Function must send both headers. It sets the secret from its server-side secret, and the client IP from Cloudflare's connection data (`CF-Connecting-IP`), replacing any values the browser sent; contract §1.
 
 **Database and migrations**
 
-- **Connection:** Neon's direct (non-pooler) endpoint with TLS (`sslmode=require`), using the existing SQLAlchemy 2.x and psycopg 3 stack. `pool_pre_ping=True` (already set) reconnects after Neon suspends idle connections; a connect timeout is to be added.
-- **Migrations:** Alembic, as today. For the initial single-instance deployment the proposed strategy is to run `alembic upgrade head` before starting the application in the Render start command, because Render Free has no pre-deploy step. This is subject to the implementation review.
+- **Connection:** Neon's direct (non-pooler) endpoint with TLS (`sslmode=require`), using the existing SQLAlchemy 2.x and psycopg 3 stack. `pool_pre_ping=True` (already set) reconnects after Neon suspends idle connections; the connect timeout is 10 s (`DATABASE_CONNECT_TIMEOUT_SECONDS`, M7.2).
+- **Migrations:** Alembic, as today. For the initial single-instance deployment the proposed strategy is to run `alembic upgrade head` before starting the application in the Render start command, because Render Free has no pre-deploy step. This is subject to review: the container command of M7.2 deliberately does **not** run migrations yet.
 - **Rules:**
   - migrations must be backward-compatible (expand, then contract in a later release), because the previous version keeps serving until the new one is healthy;
   - a Neon snapshot is taken before every deployment that contains a migration;
@@ -471,9 +501,9 @@ These limits come from the providers' official pages on that date. They can chan
 
 **Consequences of these limits:**
 
-- **Nothing may keep Neon awake.** A 0.25 CU compute running all month needs about 186 CU-hours, more than the 100 included, so the database would be suspended in mid-month. Render's health check and any uptime monitor therefore use a liveness endpoint without database access (`/api/health/live`, planned; contract §4).
+- **Nothing may keep Neon awake.** A 0.25 CU compute running all month needs about 186 CU-hours, more than the 100 included, so the database would be suspended in mid-month. Render's health check and any uptime monitor therefore use the liveness endpoint without database access (`/api/health/live`, implemented in M7.2; contract §4).
 - **Cold starts are accepted at first.** The first request after an idle period can take about a minute. The frontend's "unavailable" and Retry paths already handle it; a clearer "waking up" message is planned. A keep-awake ping is not used initially.
-- **Argon2 on a small instance.** Password hashing (64 MiB, 3 passes, 4 lanes per hash) runs in parallel threads; on 512 MB and 0.1 CPU, a few concurrent logins could exhaust memory. A concurrency limit and measurements on Render are planned; the parameters stay unchanged unless approved.
+- **Argon2 on a small instance.** Password hashing (64 MiB, 3 passes, 4 lanes per hash) runs in parallel threads; on 512 MB and 0.1 CPU, a few concurrent logins could exhaust memory. A concurrency limit of 2 operations is implemented (M7.2, section 6); measurements on Render are still planned, and the parameters stay unchanged unless approved.
 
 **Cost policy: the user decides any spend**
 
@@ -494,13 +524,19 @@ These limits come from the providers' official pages on that date. They can chan
 | Confirm on a preview deployment that Pages delivers `Content-Encoding: br` and the right `Content-Type` from `_headers`; otherwise use the Pages Function fallback for `/unity/Build/*.br` | 6 | To verify |
 | Release packaging of the Unity build and the pin-file format (tag, SHA-256, size check) | 4 | Open |
 | Unity file names with `.br` in `unityLoader.ts`, configurable by environment (local development keeps the uncompressed Development Build) | 3 | Open |
-| Render `$PORT` handling and proxy headers in the start command; `alembic upgrade head` before start | 2 | Open |
-| `GET /api/health/live` (no database access) | 2 | Open |
-| Argon2 concurrency limit; performance and memory measurements on Render | 2, 6 | Open |
-| Proxy secret: generation (provider secrets only) and validation in the backend | 2, 5 | Open |
-| Rate limiting for login and registration | 2 | Open |
+| Render `$PORT` handling: the container listens on `${PORT:-8000}` on `0.0.0.0` | 2 | Done (M7.2) |
+| Reverse proxy headers: uvicorn defaults kept (no forwarded header trusted); documented | 2 | Done (M7.2) |
+| Running `alembic upgrade head` before the app starts on Render | 5 | Open: not in the container command; decided at provider setup |
+| `GET /api/health/live` (no database access) | 2 | Done (M7.2) |
+| Neon connect timeout (10 s, configurable) with `pool_pre_ping` | 2 | Done (M7.2) |
+| Argon2 concurrency limit (2 slots, 503 with `Retry-After` when busy) | 2 | Done (M7.2) |
+| Argon2 performance and memory measurements on Render | 6 | Open |
+| Proxy secret validation in the backend | 2 | Done (M7.2) |
+| Proxy secret generation and storage (Render and Pages Function secrets) | 5 | Open |
+| Pages Function sends `X-ReflexLab-Proxy-Secret` and `X-ReflexLab-Client-IP` | 3 | Open |
+| Rate limiting for login and registration (in memory, per process) | 2 | Done (M7.2) |
 | Production Content Security Policy and other security headers (`_headers`), tested with Unity | 3, 6 | Open |
-| Whether `/api/docs` is hidden in production | 2 | Decision pending |
+| `/api/docs` and the OpenAPI schema in production: off by default (`API_DOCS_ENABLED`) | 2 | Done (M7.2) |
 | Database backups (`pg_dump`, private storage), automation and restore tests | 5–7 | Open |
 | Privacy notice and any applicable legal requirements | 7 | Decision pending |
 | Identify the DNS provider of `canyalcin.work`; configure the CNAME | 7 | Open |
@@ -569,7 +605,7 @@ This was the approved deployment target until 2026-12-02. D26 supersedes it: no 
 | D23 | Client auth state in a module-level store with `useAuth()` (`useSyncExternalStore`); states `unknown`, `anonymous`, `authenticated`, `unavailable`; `/api/auth/me` once at startup with a manual Retry; a `401` sets `anonymous` (user decision, M4) | React Context provider; an auth library; a token in browser storage | Same pattern as `unityHost` and `playSession`, and readable by the play-flow store outside React. `unavailable` keeps a server outage from looking like a logout. The HttpOnly cookie stays the only credential |
 | D24 | History and statistics (user decision, M5): the dashboard (`/`) is public, with an introduction and Play for guests and personal statistics only for logged-in users; `/history` and `/history/:id` use `RequireAuth` (`unknown`: wait; `unavailable`: error with Retry, no redirect; `anonymous`: redirect to `/login` with the protected location as target, also after logout on a protected page; `authenticated`: the page), and login returns there. History ordered `created_at DESC, id DESC`, 20 per page with `?page=N` in the URL. Metrics over the caller's data only, computed at read time: best = minimum, average = mean of all valid attempts (weighted by attempt), median of all valid attempts, outcome counts over all attempts, M4's half-up rounding; valid rate `validCount / attemptCount` (0% without attempts). Trend: a hand-written SVG line of the 20 most recent session averages with gaps for sessions without valid attempts. The UI health line is removed (`/api/health` stays) | Dashboard behind login; infinite scroll or keyset pagination; average of session averages; a chart library; stored aggregates | Guests keep the open play flow (D22) without seeing private data. `unavailable` must not look like a logout (D23). A page number in the URL survives reload and back. Attempt-weighted metrics give every valid reaction the same weight, so a session with one valid attempt cannot skew the average. A small hand-written SVG needs no dependency, and computing at read time can never go stale |
 | D25 | Visual polish, UX and error handling (user decision, M6): **design tokens** as CSS custom properties with an instrument-like identity taken from the game (slate surfaces, signal green as the single accent, green/red/amber outcome colours always with text labels, tabular figures), WCAG AA in both themes; **themes** follow `prefers-color-scheme`, overridable by a header control (System, Light, Dark) stored in `localStorage` (`reflexlab-theme`, display preference only) and applied before the first paint; **one 640 px breakpoint**: two-row header, 4:5 game container on narrow portrait screens capped to the viewport height (16:9 otherwise), compact history table with fewer columns and in-container scrolling only; **accessibility**: skip link, labelled nav, visible focus rings, a title per route, scroll to top on push and replace navigations; **error handling**: an error boundary around the routed content (generic fallback, console-only details, reset on navigation), a Unity load-failure message with Retry through the existing host, and an `expired` reason on `anonymous` after a `401` to a request made while `authenticated`, explained on the login page (never after logout, a startup `401` or a guest; network errors and `5xx` never set `anonymous`); a timing disclaimer on the play page; real Unity loading progress from `onProgress` (indeterminate if none); loading placeholders that reserve the content's space; a README with a Mermaid diagram and screenshots. No new dependencies; Unity, the bridge, D19, D22, D23 (apart from the reason) and D24 unchanged | A CSS framework or UI library; dark-only; System-only themes without a toggle; a stacked-card history on phones; Unity-side text or palette changes; fabricated loading percentages; a `?expired=1` URL flag | The app already had the right behaviour but read like an unstyled document and overflowed on phones. Tokens and one breakpoint fix both with plain CSS. A taller container makes Unity's screen-size-scaled UI readable without a rebuild. A real table keeps its semantics on phones. The `expired` reason in the store needs no URL state and leaves every M4/M5 rule intact. A theme override is a common user expectation and costs one key in `localStorage` with no data in it |
-| D26 | Deployment architecture (user decision, M7; accepted 2026-12-02; supersedes D14 and D16, updates D1, D11 and D12): one public origin `https://reflexlab.canyalcin.work`. **Cloudflare Pages** serves the React build and the Unity production build; a **Pages Function** proxies only `/api/*` (`_routes.json`) to **FastAPI on Render Free** (existing Dockerfile, Frankfurt) with a fixed upstream from a server-side variable, `Cookie`/`Origin` forwarding, every `Set-Cookie` preserved, no caching and no open proxy; **Neon Free** PostgreSQL 17 (Frankfurt, direct endpoint, TLS). The cookie, SameSite, Path, Secure and Origin model is unchanged and no CORS is added. **Unity delivery:** local production builds published as GitHub Release assets, pinned by tag and SHA-256 in the repository; GitHub Actions verifies checksums and the 25 MiB per-file limit, assembles and deploys with Wrangler. Unity settings unchanged (Brotli, no decompression fallback, unhashed names, splash on); delivery of `Content-Encoding: br` and the MIME types through Cloudflare Pages stays open until the preview deployment is tested. **Migrations:** `alembic upgrade head` before the app starts (proposed; subject to implementation review), backward-compatible changes only, a Neon snapshot before migration deploys, rollbacks never reverse migrations. **Planned requirements, not yet implemented:** a proxy secret header and rate limiting so the public Render URL cannot bypass Cloudflare-side controls, a database-free liveness endpoint, an Argon2 concurrency limit. Production starts with an empty database; no local data is migrated. No paid resource, payment method or automatic upgrade without approval. Free-tier limits as of 2026-12-02 and the open implementation items: section 11 | D14/D16 (EC2 + Caddy + RDS, GHCR); a separate `api.` subdomain with CORS; committing Unity builds to Git; Pages' Git integration; R2 for Unity files; Koyeb, Cloud Run, Railway, Fly.io; Supabase | Keeps D1 and the whole cookie and Origin model without CORS. The site and the game load from a CDN without cold starts; only the API sleeps. Neon keeps data within its limits instead of expiring it. Git history stays free of binaries, and every deploy runs after CI with a verified, pinned Unity build. Standard pieces (a Docker image, Postgres, static files) keep a later move to another provider a configuration change. $0 per month |
+| D26 | Deployment architecture (user decision, M7; accepted 2026-12-02; supersedes D14 and D16, updates D1, D11 and D12): one public origin `https://reflexlab.canyalcin.work`. **Cloudflare Pages** serves the React build and the Unity production build; a **Pages Function** proxies only `/api/*` (`_routes.json`) to **FastAPI on Render Free** (existing Dockerfile, Frankfurt) with a fixed upstream from a server-side variable, `Cookie`/`Origin` forwarding, every `Set-Cookie` preserved, no caching and no open proxy; **Neon Free** PostgreSQL 17 (Frankfurt, direct endpoint, TLS). The cookie, SameSite, Path, Secure and Origin model is unchanged and no CORS is added. **Unity delivery:** local production builds published as GitHub Release assets, pinned by tag and SHA-256 in the repository; GitHub Actions verifies checksums and the 25 MiB per-file limit, assembles and deploys with Wrangler. Unity settings unchanged (Brotli, no decompression fallback, unhashed names, splash on); delivery of `Content-Encoding: br` and the MIME types through Cloudflare Pages stays open until the preview deployment is tested. **Migrations:** `alembic upgrade head` before the app starts (proposed; subject to implementation review), backward-compatible changes only, a Neon snapshot before migration deploys, rollbacks never reverse migrations. **Requirements at acceptance:** a proxy secret header and rate limiting so the public Render URL cannot bypass Cloudflare-side controls, a database-free liveness endpoint, an Argon2 concurrency limit (backend side implemented in M7.2; the Pages Function side is open; section 11). Production starts with an empty database; no local data is migrated. No paid resource, payment method or automatic upgrade without approval. Free-tier limits as of 2026-12-02 and the open implementation items: section 11 | D14/D16 (EC2 + Caddy + RDS, GHCR); a separate `api.` subdomain with CORS; committing Unity builds to Git; Pages' Git integration; R2 for Unity files; Koyeb, Cloud Run, Railway, Fly.io; Supabase | Keeps D1 and the whole cookie and Origin model without CORS. The site and the game load from a CDN without cold starts; only the API sleeps. Neon keeps data within its limits instead of expiring it. Git history stays free of binaries, and every deploy runs after CI with a verified, pinned Unity build. Standard pieces (a Docker image, Postgres, static files) keep a later move to another provider a configuration change. $0 per month |
 
 ## 13. Open items
 
@@ -584,5 +620,5 @@ This was the approved deployment target until 2026-12-02. D26 supersedes it: no 
 | ~~Production compression format and Caddy headers~~ | Compression resolved by D26: Brotli production builds; no Caddy. Header delivery on Cloudflare Pages is the separate open item below |
 | Cloudflare Pages delivers `Content-Encoding: br` and the right `Content-Type` for the Unity `.br` files (from `_headers`, or the Pages Function fallback). Open: so far tested only on a temporary local server, not on Cloudflare | M7 preview deployment (section 11) |
 | ~~Unity's "Made with Unity" splash screen (Player Setting): keep or disable~~ | Decided for the initial deployment (D26): kept enabled. Input and `ready` already wait for it. Revisiting it after launch is optional and does not block deployment |
-| The M7 implementation items: Render `PORT`, the liveness endpoint, the Argon2 limit, the proxy secret, rate limiting, CSP, `/api/docs` in production, backups, privacy notice, DNS | M7 (section 11) |
+| The remaining M7 implementation items: the Pages Function and its proxy headers, migrations at startup, Render measurements, CSP, backups, privacy notice, DNS (the backend items of stage 2 are done; section 11) | M7 (section 11) |
 | ~~Is the GitHub repository public?~~ | Yes. Standard `ubuntu-latest` runners at no cost |
