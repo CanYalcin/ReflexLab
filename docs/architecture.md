@@ -289,7 +289,7 @@ backend/
     schemas.py    Pydantic models (camelCase aliases on the wire): Credentials, UserOut;
                   SessionCreate (strict: StrictInt, no extra fields), SessionDetail
     security.py   origin-check middleware (M1); hashing, JWT, cookie helpers, current_user (M2)
-    routers/      health.py, auth.py, sessions.py (POST only) (stats.py: M5)
+    routers/      health.py, auth.py, sessions.py (POST; GET list and detail: M5) (stats.py: M5)
     stats.py      half-up rounding and the per-session summary (M4); aggregation queries (M5)
   tests/          conftest (Postgres + per-test rollback), auth, tokens, models, config,
                   health, origin check, sessions, stats: 143 test runs
@@ -316,6 +316,7 @@ Built so far (M1–M4); planned items are marked.
 frontend/src/
   main.tsx  App.tsx (routes)
   api/       client.ts (fetch wrapper with timeout, ApiError), health.ts, auth.ts, sessions.ts
+             stats.ts; GET functions in sessions.ts; health.ts removed (UI health line dropped) (M5)
   auth/      authStore.ts (auth state, useAuth), credentials.ts (form rules), redirect.ts
              RequireAuth.tsx                                         (M5)
   game/      unityHost.ts (page-lifetime instance), UnityGame.tsx, unityLoader.ts,
@@ -325,10 +326,13 @@ frontend/src/
   pages/     PlayPage.tsx, AuthPages.tsx (login, register)
              placeholders.tsx for Dashboard, History, SessionDetail  (real pages: M5)
   components/ HealthStatus.tsx, AuthNav.tsx (header auth area)
+             TrendChart (SVG), shared attempts table; HealthStatus removed (M5)
 frontend/public/unity/Build/   Unity WebGL output (git-ignored until approved)
 ```
 
-- **Routes:** `/login`, `/register`, `/` (dashboard), `/play`, `/history`, `/history/:id`. `/play` is open to guests (D22); `/history` and `/history/:id` get `RequireAuth` in M5.
+- **Routes:** `/login`, `/register`, `/` (dashboard), `/play`, `/history`, `/history/:id`.
+  - Public: `/`, `/play` (guests play, D22), `/login`, `/register`. The dashboard shows statistics only to logged-in users (D24).
+  - `RequireAuth` (M5, D24) protects `/history` and `/history/:id`: it waits while the auth state is `unknown`, shows an error with Retry while `unavailable` (never treated as logged out, D23), and redirects `anonymous` users to `/login` with the protected location as the redirect target.
 - **Play flow (M4):** the pending submission, its submission and retries are specified in [api-contract.md §6.3](api-contract.md#63-react-responsibilities-on-sessioncompleted) (D22).
 - **Dependencies:**
   - Runtime: `react`, `react-dom`, `react-router`.
@@ -414,6 +418,7 @@ reflexlab.<portfolio-domain>  ──A record──►  EC2 (Elastic IP)
 | D21 | Keep the whole `com.unity.feature.2d` bundle (user decision) | Replace it with only the packages used now | Kept for possible future 2D animation and visual features. Cost: about 157 KB of 2D Animation/Common code in the build |
 | D22 | Play flow and storage (user decision, M4): PostgreSQL is the only permanent store of saved sessions. A completed result gets a client UUID; until the server confirms the save (`201`/`200`), it is one pending submission per tab in `sessionStorage` (UUID, payload, owner user id and a minimal state: `pending`, `failed`, or `rejected` with its status; no credentials or response bodies), then that browser record is removed. After a reload only `pending` is sent again. Authenticated results are submitted automatically; guests play freely and save after logging in, bound to that user before the first request. Nothing is submitted while auth is `unknown` or `unavailable`. Same UUID and payload on every retry: 3 automatic retries (1/2/4 s, 10 s timeout) for network errors, timeouts and `5xx` only, then manual Retry; `409`/`422` are terminal; `403` and any unexpected status are never retried automatically but offer a manual Retry. A pending submission is never sent under another account; the server takes ownership from the cookie only. Logout and discard never delete saved data; logout clears a saved summary from the screen only. A new game starts only after save or discard; no game is mounted while a restored pending submission is unresolved | Login required before playing; results in memory only; saved results kept in browser storage; `localStorage`; a queue of several results; blocking input inside Unity | Lets visitors try the game first without losing a result to a login, a reload or a failed request, while the database stays the single source of truth. Idempotency (D7) makes every retry safe. Owner binding stops one user's result from being saved under another account. Gating in React keeps Unity a pure game client |
 | D23 | Client auth state in a module-level store with `useAuth()` (`useSyncExternalStore`); states `unknown`, `anonymous`, `authenticated`, `unavailable`; `/api/auth/me` once at startup with a manual Retry; a `401` sets `anonymous` (user decision, M4) | React Context provider; an auth library; a token in browser storage | Same pattern as `unityHost` and `playSession`, and readable by the play-flow store outside React. `unavailable` keeps a server outage from looking like a logout. The HttpOnly cookie stays the only credential |
+| D24 | History and statistics (user decision, M5): the dashboard (`/`) is public, with an introduction and Play for guests and personal statistics only for logged-in users; `/history` and `/history/:id` use `RequireAuth` (`unknown`: wait; `unavailable`: error with Retry, no redirect; `anonymous`: redirect to `/login` with the protected location as target, also after logout on a protected page; `authenticated`: the page), and login returns there. History ordered `created_at DESC, id DESC`, 20 per page with `?page=N` in the URL. Metrics over the caller's data only, computed at read time: best = minimum, average = mean of all valid attempts (weighted by attempt), median of all valid attempts, outcome counts over all attempts, M4's half-up rounding; valid rate `validCount / attemptCount` (0% without attempts). Trend: a hand-written SVG line of the 20 most recent session averages with gaps for sessions without valid attempts. The UI health line is removed (`/api/health` stays) | Dashboard behind login; infinite scroll or keyset pagination; average of session averages; a chart library; stored aggregates | Guests keep the open play flow (D22) without seeing private data. `unavailable` must not look like a logout (D23). A page number in the URL survives reload and back. Attempt-weighted metrics give every valid reaction the same weight, so a session with one valid attempt cannot skew the average. A small hand-written SVG needs no dependency, and computing at read time can never go stale |
 
 ## 13. Open items
 
