@@ -1,0 +1,54 @@
+// Cloudflare Worker for ReflexTest, the public product (the codebase is ReflexLab). D27.
+//
+// Workers Static Assets serves dist/ (the Vite build plus the Unity files) directly, without
+// running the Worker. Only /api and /api/* run edge/worker.ts, which proxies them to FastAPI on
+// Render (edge/apiProxy.ts). Checked after every `vite build` by deploy/workerConfig.ts.
+//
+// Nothing is deployed yet. Wrangler (and with it a "$schema" entry), the deploy workflow and the
+// custom domain come in M7.4 and at launch, each with approval.
+//
+// Secrets are never in this file. PROXY_AUTH_SECRET is set per Worker, directly in Cloudflare:
+//   wrangler secret put PROXY_AUTH_SECRET                 (production Worker "reflextest")
+//   wrangler secret put PROXY_AUTH_SECRET --env preview   (preview Worker "reflextest-preview")
+// The two values must differ, and each must equal the PROXY_AUTH_SECRET of its own backend.
+{
+  "name": "reflextest",
+  "main": "edge/worker.ts",
+  "compatibility_date": "2026-12-02",
+
+  // Production is served only on its custom domain (reflextest.canyalcin.work, added at launch):
+  // no workers.dev URL, and no Version URLs, which would run against production's secrets and
+  // backend.
+  "workers_dev": false,
+  "preview_urls": false,
+
+  // Inherited by env.preview.
+  "assets": {
+    "directory": "./dist",
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/api", "/api/*"]
+  },
+
+  // Not inherited by environments: every environment sets its own.
+  "vars": {
+    // The production Render service's https origin, filled in once it exists (stage 5). While it
+    // is empty, /api answers 503 and nothing is sent anywhere (fail closed).
+    "API_ORIGIN": ""
+  },
+
+  "env": {
+    // A separate Worker with its own variables and secrets: it can never see production's
+    // PROXY_AUTH_SECRET. It must point at a separate preview backend (its own Render service and
+    // database branch), never at production. Its workers.dev URL is the only preview URL to use.
+    "preview": {
+      "name": "reflextest-preview",
+      "workers_dev": true,
+      "preview_urls": false,
+      "vars": {
+        // The preview Render service's https origin (stage 5). Empty: /api answers 503.
+        "API_ORIGIN": ""
+      }
+    }
+  }
+}

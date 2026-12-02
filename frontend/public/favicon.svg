@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
-  <title>Reflex Lab</title>
+  <title>ReflexTest</title>
   <!-- The game's slate panel with a signal-green target; its own background keeps it visible on
        light and dark browser tabs alike. -->
   <rect width="32" height="32" rx="7" fill="#1f2430"/>

@@ -68,11 +68,11 @@ describe('skip link and landmarks', () => {
 
 describe('page titles', () => {
   it.each([
-    ['/', 'Reflex Lab'],
-    ['/login', 'Log in · Reflex Lab'],
-    ['/register', 'Register · Reflex Lab'],
-    ['/play', 'Play · Reflex Lab'],
-    ['/nowhere', 'Page not found · Reflex Lab'],
+    ['/', 'ReflexTest'],
+    ['/login', 'Log in · ReflexTest'],
+    ['/register', 'Register · ReflexTest'],
+    ['/play', 'Play · ReflexTest'],
+    ['/nowhere', 'Page not found · ReflexTest'],
   ])('sets "%s" for a guest', async (path, title) => {
     await setAuth('anonymous')
     renderAt([path])
@@ -81,10 +81,10 @@ describe('page titles', () => {
   })
 
   it.each([
-    ['/', 'Dashboard · Reflex Lab'],
-    ['/history', 'History · Reflex Lab'],
-    [`/history/${ID}`, 'Session · Reflex Lab'],
-    ['/history/not-a-uuid', 'Session not found · Reflex Lab'],
+    ['/', 'Dashboard · ReflexTest'],
+    ['/history', 'History · ReflexTest'],
+    [`/history/${ID}`, 'Session · ReflexTest'],
+    ['/history/not-a-uuid', 'Session not found · ReflexTest'],
   ])('sets "%s" when logged in', async (path, title) => {
     await setAuth('authenticated')
     stubApi({
@@ -102,7 +102,7 @@ describe('page titles', () => {
     stubApi({ [`GET /api/sessions/${ID}`]: () => json(404, { detail: 'Not found' }) })
     renderAt([`/history/${ID}`])
 
-    await waitFor(() => expect(document.title).toBe('Session not found · Reflex Lab'))
+    await waitFor(() => expect(document.title).toBe('Session not found · ReflexTest'))
   })
 })
 

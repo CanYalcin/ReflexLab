@@ -20,7 +20,7 @@ function renderAt(path: string) {
 describe('App routing', () => {
   // The login check never answers here (fetch stays pending), so the auth state is `unknown`.
   it.each([
-    ['/', 'Reflex Lab'],
+    ['/', 'ReflexTest'],
     ['/login', 'Log in'],
     ['/register', 'Register'],
     ['/play', 'Play'],

@@ -1,0 +1,49 @@
+# Workers Static Assets response headers for static files (D27, M7 stage 3).
+# Applies only to files that Workers Static Assets serves directly. Responses returned by Worker
+# code get none of these: the API proxy sets its own (edge/apiProxy.ts), and the Worker adds the /*
+# security headers below to asset responses it returns (edge/staticHeaders.ts, kept identical).
+# Rules apply in file order, every matching rule adds its headers, and a header set twice is joined
+# with ", ", so Cache-Control is never set in /* (it is set per file type).
+# Verified at every `vite build` by deploy/workerConfig.ts, and by deploy/workerConfig.test.ts.
+# Delivery by Cloudflare (above all Content-Encoding: br) must still be checked on the preview
+# Worker before launch (docs/architecture.md, section 11).
+
+# Security headers for every static response (identical to edge/staticHeaders.ts).
+# - HSTS without includeSubDomains or preload: other subdomains of the portfolio domain are unaffected.
+# - CSP: 'wasm-unsafe-eval' compiles Unity's WebAssembly; the sha256 is the inline theme script in
+#   index.html (the build fails if it changes without this hash); data:/blob: images and blob: media
+#   are what Unity's runtime may create (cursor images, preloaded media). No 'unsafe-eval' or
+#   'unsafe-inline'. connect-src 'self' covers /api and the Unity downloads.
+/*
+  Strict-Transport-Security: max-age=31536000
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: strict-origin-when-cross-origin
+  X-Frame-Options: DENY
+  Cross-Origin-Opener-Policy: same-origin
+  Permissions-Policy: accelerometer=(), camera=(), geolocation=(), gyroscope=(), magnetometer=(), microphone=(), payment=(), usb=()
+  Content-Security-Policy: default-src 'self'; script-src 'self' 'wasm-unsafe-eval' 'sha256-MzWRn5PC8w557tuV7b6nrwH0kgsGIduZYaUfFi2nHwo='; style-src 'self'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; media-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'
+
+# Vite's content-hashed bundles never change under the same name.
+/assets/*
+  Cache-Control: public, max-age=31536000, immutable
+
+# Unity production build (Brotli, VITE_UNITY_BUILD=production). The names are not content-hashed,
+# so browsers revalidate (ETag) instead of caching forever. no-transform keeps Cloudflare from
+# re-encoding the pre-compressed bodies. The loader is plain JavaScript: no Content-Encoding.
+/unity/Build/ReflexLab.loader.js
+  Cache-Control: public, max-age=0, must-revalidate
+
+/unity/Build/ReflexLab.framework.js.br
+  Content-Encoding: br
+  Content-Type: application/javascript
+  Cache-Control: public, max-age=0, must-revalidate, no-transform
+
+/unity/Build/ReflexLab.wasm.br
+  Content-Encoding: br
+  Content-Type: application/wasm
+  Cache-Control: public, max-age=0, must-revalidate, no-transform
+
+/unity/Build/ReflexLab.data.br
+  Content-Encoding: br
+  Content-Type: application/octet-stream
+  Cache-Control: public, max-age=0, must-revalidate, no-transform

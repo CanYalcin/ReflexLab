@@ -23,6 +23,15 @@ export function formatMs(value: number | null): string {
   return value === null ? '—' : `${value} ms`
 }
 
+/** A Retry-After wait for messages: "a moment", "1 second", "30 seconds", "15 minutes". */
+export function formatWait(seconds: number): string {
+  if (seconds <= 0) return 'a moment'
+  if (seconds === 1) return '1 second'
+  if (seconds < 60) return `${seconds} seconds`
+  const minutes = Math.ceil(seconds / 60)
+  return minutes === 1 ? '1 minute' : `${minutes} minutes`
+}
+
 /** Valid rate as a whole percentage; 0% when there are no attempts (D24). */
 export function formatRate(part: number, whole: number): string {
   return whole === 0 ? '0%' : `${Math.round((part / whole) * 100)}%`

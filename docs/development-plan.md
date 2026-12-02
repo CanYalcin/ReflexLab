@@ -15,7 +15,7 @@
 | M4 Sessions end to end | 6–7 | ✅ Done (design `320bf68`, merged in PR #5; code `8fd05eb`, merged into `main` in PR #6 as merge commit `5b3fb76`; manual acceptance tests passed) |
 | M5 Statistics and history | 8 | ✅ Done (design `dcc234b`, merged in PR #7; code `4b4caaa`, merged into `main` in PR #8 as merge commit `ff275a3`) |
 | M6 Visual polish, UX and error handling | 9 | ✅ Done (design `e01ffe0`, merged in PR #9; code `f10bc85`, merged into `main` in PR #10 as merge commit `9029770`) |
-| M7 Deployment | 10+ | 📝 Stage 1 done (D26, merged in PR #11); stage 2 (backend production preparation) implemented on `m7/backend-production-prep`, awaiting review ([plan](#m7-deployment-day-10)) |
+| M7 Deployment | 10+ | 📝 Stages 1 and 2 merged (PR #11, PR #12); stage 3 (frontend and Cloudflare Worker preparation, D27) implemented on `m7/frontend-edge-prep`, awaiting review; nothing deployed ([plan](#m7-deployment-day-10)) |
 
 Every milestone ends with:
 
@@ -726,32 +726,33 @@ Built in reviewed steps on `m6/polish-and-error-handling`: E1 (tokens, base styl
 
 ## M7: Deployment (Day 10+)
 
-**Status:** stage 1 (architecture and documentation) is done (`bfc3601`, merged in PR #11 as `f045c65`). Stage 2 (backend production preparation) is implemented and tested on branch `m7/backend-production-prep`, awaiting review. Stages 3–7 have not started. Nothing is deployed, and no provider account, service, DNS record or secret exists yet.
+**Status:** stage 1 (architecture and documentation) is done (merged in PR #11). Stage 2 (backend production preparation) is done (`b014f96`, merged in PR #12 as `efaa0e3`). Stage 3 (frontend and Cloudflare edge preparation) is implemented and tested locally on branch `m7/frontend-edge-prep`, awaiting review; during it, D27 moved the Cloudflare part from Pages to Workers Static Assets. Stages 4–7 have not started. Nothing is deployed, and no Worker, service, database, DNS record or secret exists yet.
 
-**Goal:** ReflexLab runs publicly at `https://reflexlab.canyalcin.work` at no cost, with the same single-origin security model as locally, a production Unity build, an empty production database, and repeatable deployments.
+**Goal:** the public product **ReflexTest** (the codebase stays ReflexLab) runs at `https://reflextest.canyalcin.work` at no cost, with the same single-origin security model as locally, a production Unity build, an empty production database, and repeatable deployments.
 
 ### Agreed decisions
 
-Recorded as D26 in [architecture §12](architecture.md#12-decision-log); the details, the free-tier snapshot of 2026-12-02 and the open implementation items are in [architecture §11](architecture.md#11-deployment-d26-accepted-2026-12-02-implementation-in-m7). D26 supersedes the earlier AWS plan (D14, D16): no EC2, Caddy, RDS or GHCR.
+Recorded as D26 and D27 in [architecture §12](architecture.md#12-decision-log); the details, the free-tier snapshot of 2026-12-02 and the open implementation items are in [architecture §11](architecture.md#11-deployment-d26-and-d27-accepted-2026-12-02-implementation-in-m7). D26 supersedes the earlier AWS plan (D14, D16): no EC2, Caddy, RDS or GHCR. D27 replaces only D26's Cloudflare Pages part.
 
 | Component | Choice |
 |---|---|
-| Frontend and static files (React, Unity WebGL) | Cloudflare Pages |
-| `/api/*` reverse proxy | Cloudflare Pages Function |
+| Frontend and static files (React, Unity WebGL) | Cloudflare Workers Static Assets (D27) |
+| `/api` and `/api/*` reverse proxy | The Cloudflare Worker `reflextest` (`run_worker_first`, D27) |
+| Preview | Temporary and fully isolated (approved 2026-12-02, D27): the Worker `reflextest-preview`, a separate Render service and a Neon schema-only root branch `preview` (Beta) with a dedicated Postgres role, each with its own secrets; deleted after production passes its smoke tests |
 | Backend | Render Free web service, existing Dockerfile, Frankfurt |
 | Database | Neon Free PostgreSQL 17, Frankfurt, direct endpoint with TLS |
 | Unity build distribution | GitHub Releases, pinned in the repository by tag and SHA-256 |
-| Deployment automation | GitHub Actions + Wrangler (Direct Upload), after CI passes |
-| Public URL | `https://reflexlab.canyalcin.work` (one new CNAME at the existing DNS provider) |
+| Deployment automation | GitHub Actions + Wrangler (`wrangler deploy`), after CI passes |
+| Public product and URL | **ReflexTest**, `https://reflextest.canyalcin.work`: a Workers Custom Domain on the existing Cloudflare zone (the domain is registered through Cloudflare Registrar) |
 
-**Preflight results (2026-12-02):** a local production build of the unchanged Unity project produced 8.82 MiB of game files; the largest is 6.55 MiB, under Pages' 25 MiB per-file limit. Brotli is required (the uncompressed `.wasm` is 36.67 MiB), and on a temporary local test server the build only started when served with `Content-Encoding: br`. Delivery of these headers through Cloudflare Pages has not been tested yet (stage 6).
+**Preflight results (2026-12-02):** a local production build of the unchanged Unity project produced 8.82 MiB of game files; the largest is 6.55 MiB, under the 25 MiB per-file limit of Workers Static Assets. Brotli is required (the uncompressed `.wasm` is 36.67 MiB), and on a temporary local test server the build only started when served with `Content-Encoding: br`. Delivery of these headers through Cloudflare has not been tested yet (stage 6).
 
 ### Stages
 
 Each stage ends with a review gate; nothing is committed, pushed or created at a provider without the user's approval.
 
 1. **Architecture and documentation** (✅ done, PR #11). D26 in the architecture document, D14 and D16 marked superseded, the planned liveness endpoint in the contract, this staged plan, `CLAUDE.md` and the README brought up to date. Documentation only.
-2. **Backend production preparation** (implemented and tested on `m7/backend-production-prep`, awaiting review):
+2. **Backend production preparation** (✅ done, PR #12):
    - ✅ the container listens on Render's `$PORT` (fallback 8000) on `0.0.0.0`; uvicorn's default proxy-header handling kept and documented;
    - running `alembic upgrade head` before the server starts is **not** in the container command; it is decided at provider setup (stage 5);
    - ✅ `GET /api/health/live` without database access;
@@ -760,44 +761,57 @@ Each stage ends with a review gate; nothing is committed, pushed or created at a
    - ✅ rate limiting for login (10 per 15 minutes) and registration (5 per hour), in memory;
    - ✅ a 10 s connect timeout for Neon; API docs and the OpenAPI schema off by default in production;
    - ✅ tests: 93 new, 265 in total (including the two review fixes: no secret values in configuration errors, and login releases its database connection before Argon2).
-3. **Frontend and Pages Function preparation:**
-   - the `/api/*` Pages Function (fixed upstream, header allowlist, every `Set-Cookie` preserved, no caching, generic `502`), with tests;
-   - `_routes.json` limited to `/api/*`;
-   - `_headers`: Unity `Content-Encoding` and `Content-Type`, cache rules, security headers and a Content Security Policy tested with Unity;
-   - Unity file names with `.br` in the loader, configurable by environment;
-   - a clearer "waking up" message for API cold starts.
+3. **Frontend and Cloudflare edge preparation** (implemented and tested locally on `m7/frontend-edge-prep`, awaiting review; nothing deployed):
+   - ✅ the API proxy (`edge/apiProxy.ts`): fixed `https` upstream from `API_ORIGIN`, fail closed without valid bindings, header allowlist, both proxy headers set by the proxy (client IP from `CF-Connecting-IP`), every `Set-Cookie` preserved, manual redirects rewritten to the public origin, `no-store`, generic `502`/`503` without internal details; tested with a mocked upstream;
+   - ✅ D27: the Worker entry `edge/worker.ts` (`/api` and `/api/*` to the proxy, other requests to the assets binding with the static security headers) and `wrangler.jsonc` (Workers Static Assets from `dist/`, SPA fallback, `run_worker_first` for `/api` and `/api/*`, production without workers.dev and Version URLs, a separate preview Worker, no secrets); the Pages Function route and `_routes.json` were removed;
+   - ✅ `_headers`: Unity `Content-Encoding` and `Content-Type`, cache rules, security headers and a hash-based Content Security Policy, mirrored for Worker responses by `edge/staticHeaders.ts`; a check after every `vite build` (`deploy/workerConfig.ts`) validates `wrangler.jsonc`, the headers, the CSP hash, the Unity file names and leaks in the output;
+   - ✅ Unity file names selected by `VITE_UNITY_BUILD` (`development` by default, `production` with `.br`) in `src/game/unityBuild.ts`;
+   - ✅ cold-start, `429` and `503` handling in the frontend: a 60 s login check with a waking-up hint, `Retry-After` (seconds or any HTTP-date form, one shared parser) in the messages, no automatic retries, the play flow unchanged;
+   - ✅ the public product name ReflexTest in the page titles, header, dashboard and metadata (D27);
+   - ✅ a local check with the production profile and the preflight Unity build on a stand-in server (not Cloudflare): Unity starts with Brotli and no CSP violation;
+   - ✅ tests: 256 new frontend tests, 552 in total (31 files); the backend is unchanged.
 4. **Unity build distribution and deployment automation:**
    - release packaging of the production build and the pin file (tag, SHA-256);
    - a checksum and per-file size check;
-   - a deploy workflow that runs after CI on `main`: build the frontend, download and verify the pinned Unity build, assemble, deploy with Wrangler (a new dev dependency, to be approved).
-5. **Provider setup** (by the user, guided; requires approval):
-   - Neon project in Frankfurt; Render web service in Frankfurt with the production environment variables;
-   - Cloudflare Pages project (Direct Upload) and a scoped API token as a GitHub secret;
+   - Wrangler as a dev dependency (to be approved) and the config's `$schema`;
+   - a preview deployment path (`wrangler deploy --env preview`, started manually) that stays available after the preview is deleted;
+   - a deploy workflow that runs after CI on `main`: build the frontend with `VITE_UNITY_BUILD=production`, download and verify the pinned Unity build, assemble `dist/`, deploy the Worker (`wrangler deploy`, and `--env preview` for the preview Worker); it refuses an empty `API_ORIGIN`.
+5. **Shared provider setup** (by the user, guided; requires approval; only what both environments need):
+   - re-check the free-tier terms of Cloudflare Workers, Render, Neon and GitHub;
+   - in the existing Cloudflare account: confirm the `canyalcin.work` zone, a scoped API token as a GitHub secret, the account ID;
+   - the Neon project in Frankfurt (its default branch becomes production, empty);
    - the first GitHub Release of the Unity build;
    - no payment method on any provider.
-6. **Preview deployment and validation** on `*.pages.dev`:
-   - Unity headers and loading (decide between `_headers` and the Function fallback);
-   - Content Security Policy;
-   - register, play and save, logout, session expiry, history, account isolation;
-   - cold-start behaviour; Argon2 timings and memory on Render;
-   - a first backup and restore test.
-7. **Custom domain and production launch:**
-   - identify the DNS provider of `canyalcin.work`;
-   - add the custom domain in Pages, then the single CNAME, leaving every existing record untouched;
-   - set the final `ALLOWED_ORIGINS`; smoke test;
-   - privacy notice; baseline backup; final documentation.
+6. **Temporary preview environment and acceptance** (D27; nothing here touches production):
+   - create the Neon **schema-only root branch** `preview` (Beta in Neon's documentation as of 2026-12-02: the source schema without row data, no parent, no shared history; Free allows at most 3 root branches per project, 1 GB storage per project, and compute is shared project-wide). In the Console, turn off "Automatically delete branch after" (pre-selected: 1 day);
+   - create a **dedicated Postgres role and password** on the `preview` branch only. New branches take over the source's roles and passwords, so a separate branch does not mean separate credentials; the preview service uses only the dedicated role, never production's credentials, and production's roles and passwords stay unchanged;
+   - create the other preview resources: a separate Render Free service with its own `DATABASE_URL`, `JWT_SECRET`, `PROXY_AUTH_SECRET` and `ALLOWED_ORIGINS` (the preview workers.dev origin), and the preview Worker with its own `API_ORIGIN` and `PROXY_AUTH_SECRET`; every secret generated separately from production's;
+   - deploy the preview Worker (`--env preview`) on `reflextest-preview.<account-subdomain>.workers.dev`;
+   - acceptance tests: Unity headers and loading (decide between `_headers` and the Worker fallback); the Content Security Policy, also on SPA deep links, and whether those run the Worker; `CF-Connecting-IP`; both cookies; register, play and save, logout, session expiry, history, account isolation; `429`/`503` messages; cold-start behaviour; Argon2 timings and memory on Render; a backup and restore rehearsal on the preview branch;
+   - watch the shared quotas while testing: Neon's project CU-hours (shared with the future production branch), Render's workspace instance hours, the account's Workers requests;
+   - preview data is disposable: never exported, migrated or copied into production.
+7. **Production setup, launch and smoke tests** (only after stage 6 passes):
+   - the production Render service with its own secrets and `ALLOWED_ORIGINS=https://reflextest.canyalcin.work`, on the Neon default branch;
+   - the production Worker's `API_ORIGIN` and `PROXY_AUTH_SECRET`; deploy;
+   - add the Workers Custom Domain `reflextest.canyalcin.work` to the production Worker (Cloudflare creates the DNS record and certificate; every existing record stays untouched);
+   - initial smoke tests on the domain; privacy notice; baseline backup; final documentation;
+   - the preview stays up during this cutover (a short overlap is accepted).
+8. **Preview teardown** (only after stage 6 passed **and** production passed its initial smoke tests):
+   - delete the preview Worker (`wrangler delete --env preview` or the dashboard), the preview Render service and the Neon `preview` branch; preview secrets go with them;
+   - reset `env.preview.vars.API_ORIGIN` in `wrangler.jsonc` to empty, so a stray preview deployment fails closed;
+   - keep the `preview` environment in `wrangler.jsonc` and the preview deployment path of the automation, so a new preview can be created the same way later (again with fresh secrets, a new schema-only root branch and a new dedicated role; when the source is already migrated, reset the preview branch's `public` schema before running the migrations, because Alembic's version table arrives without its row).
 
 ### Explicitly open (not implemented, not decided)
 
-- Whether Cloudflare Pages applies `Content-Encoding: br` and the MIME types from `_headers`: to be tested on the preview deployment (stage 6); otherwise the Pages Function fallback. Brotli itself is decided.
+- Whether Workers Static Assets applies `Content-Encoding: br` and the MIME types from `_headers`: to be tested on the preview Worker (stage 6); otherwise the Worker fallback. Brotli itself is decided.
 - The exact release packaging and pin-file format.
 - Running migrations before the app starts on Render (not in the container command yet).
 - The Argon2 performance and memory measurements on Render.
-- Proxy secret generation and storage, and the Pages Function that sends the proxy headers.
-- The production Content Security Policy.
+- Secret generation and storage: production and preview values generated separately (stages 6 and 7).
+- The production Content Security Policy and the Unity headers on Cloudflare itself (written and tested locally in stage 3; verified on the preview Worker, stage 6), whether a client can pre-set `CF-Connecting-IP`, and whether SPA deep links run the Worker.
 - Backup automation and restore testing.
 - The privacy notice and any applicable legal requirements.
-- The DNS provider and the CNAME configuration.
+- Confirming that the `canyalcin.work` zone is active in the existing Cloudflare account.
 
 **Data and cost rules (D26):** production starts with an empty database; local data is not migrated and the local Docker volume is never touched; no paid resource, payment method or automatic upgrade without approval.
 

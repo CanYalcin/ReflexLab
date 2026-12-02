@@ -14,6 +14,11 @@ const json = (status: number, body: unknown) =>
     headers: { 'Content-Type': 'application/json' },
   })
 
+const withRetryAfter = (response: Response, seconds: string) => {
+  response.headers.set('Retry-After', seconds)
+  return response
+}
+
 /** Route fetch calls by "METHOD /path"; anything else fails the test. */
 function stubApi(routes: Record<string, () => Response | Promise<Response>>) {
   const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
@@ -89,6 +94,50 @@ describe('login page', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent("Can't reach the server")
   })
 
+  it('explains a cold start when the server cannot be reached', async () => {
+    stubApi({ 'POST /api/auth/login': () => json(502, { detail: 'The service is temporarily unavailable.' }) })
+    renderAt('/login')
+
+    fill('Email', 'ada@example.com')
+    fill('Password', 'correct horse battery')
+    fireEvent.click(screen.getByRole('button', { name: 'Log in' }))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(/starting up after a period of inactivity/)
+  })
+
+  it('shows a rate limit with its wait, without retrying or hinting at the account (429)', async () => {
+    const fetchMock = stubApi({
+      'POST /api/auth/login': () => withRetryAfter(json(429, { detail: 'Too many attempts. Try again later.' }), '600'),
+    })
+    renderAt('/login')
+
+    fill('Email', 'ada@example.com')
+    fill('Password', 'correct horse battery')
+    fireEvent.click(screen.getByRole('button', { name: 'Log in' }))
+
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent('Too many attempts. Try again in 10 minutes.')
+    expect(alert).not.toHaveTextContent(/Invalid email or password|registered/)
+    expect(fetchMock).toHaveBeenCalledTimes(1) // never repeated automatically
+    expect(screen.getByRole('button', { name: 'Log in' })).toBeEnabled() // the user decides when
+  })
+
+  it('shows a busy service as temporary, not as wrong credentials (503)', async () => {
+    stubApi({
+      'POST /api/auth/login': () => withRetryAfter(json(503, { detail: 'The service is busy. Try again in a moment.' }), '5'),
+    })
+    renderAt('/login')
+
+    fill('Email', 'ada@example.com')
+    fill('Password', 'correct horse battery')
+    fireEvent.click(screen.getByRole('button', { name: 'Log in' }))
+
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent('The service is busy or briefly unavailable. Try again in 5 seconds.')
+    expect(alert).not.toHaveTextContent('Invalid email or password')
+    expect(authStore.getState()).toEqual({ status: 'anonymous' }) // the auth state is untouched
+  })
+
   it('sends the trimmed email and redirects back to the previous page', async () => {
     const fetchMock = stubApi({ 'POST /api/auth/login': () => json(200, ADA) })
     renderAt({ pathname: '/login', state: { from: '/history' } })
@@ -129,6 +178,21 @@ describe('login page', () => {
 })
 
 describe('register page', () => {
+  it('shows the registration rate limit with the same generic text (429)', async () => {
+    const fetchMock = stubApi({
+      'POST /api/auth/register': () => withRetryAfter(json(429, { detail: 'Too many attempts. Try again later.' }), '3600'),
+    })
+    renderAt('/register')
+
+    fill('Email', 'ada@example.com')
+    fill('Password', 'correct horse battery')
+    fireEvent.click(screen.getByRole('button', { name: 'Create account' }))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Too many attempts. Try again in 60 minutes.')
+    expect(screen.queryByText(/already registered/)).not.toBeInTheDocument()
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+
   it('shows a taken email next to the field', async () => {
     stubApi({ 'POST /api/auth/register': () => json(409, { detail: 'Email already registered' }) })
     renderAt('/register')

@@ -106,6 +106,7 @@ const REJECTED_MESSAGES: Record<number, string> = {
   409: 'This result cannot be saved: its id already belongs to another account.',
   422: 'The server rejected this result as invalid, so it cannot be saved.',
   403: 'The server refused the request (origin check). Open the app at its usual address, then retry.',
+  429: 'Too many requests right now, so this result is not saved yet. Retry in a moment, or discard it.',
 }
 
 const rejectedMessage = (status: number) =>
@@ -127,9 +128,14 @@ function SaveStatusLine({ save, sessionId }: { save: SaveStatus; sessionId: stri
           </>
         )
       case 'checkingLogin':
-        return <>Checking your login before saving…</>
+        return <>Checking your login before saving… This can take up to a minute if the server is starting up.</>
       case 'serverUnavailable':
-        return <>Can&apos;t reach the server, so this result is not saved yet.</>
+        return (
+          <>
+            Can&apos;t reach the server, so this result is not saved yet. It may be starting up after a period
+            of inactivity; retry in a moment.
+          </>
+        )
       case 'loginRequired':
         return save.owned ? (
           <>
@@ -150,7 +156,12 @@ function SaveStatusLine({ save, sessionId }: { save: SaveStatus; sessionId: stri
           </>
         )
       case 'failed':
-        return <>Could not save this result.</>
+        return (
+          <>
+            Could not save this result. The server may be busy or starting up after a period of inactivity;
+            retry in a moment.
+          </>
+        )
       case 'rejected':
         return <>{rejectedMessage(save.status)}</>
     }

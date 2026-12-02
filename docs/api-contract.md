@@ -13,7 +13,7 @@ Changes to either must update this document in the same change.
 
 | Aspect | Rule |
 |---|---|
-| Base path | `/api`, same origin as the frontend. In production (D26, planned) the browser calls `https://reflexlab.canyalcin.work/api/...`, and a Cloudflare Pages Function forwards it to the API; the API's own Render address is not used by browsers |
+| Base path | `/api`, same origin as the frontend. In production (D26, D27) the browser calls `https://reflextest.canyalcin.work/api/...` (ReflexTest is the public product name), and a Cloudflare Worker forwards it to the API ([Worker](#worker-production-proxy-d27); implemented in M7.3, not deployed yet); the API's own Render address is not used by browsers |
 | Format | JSON, `Content-Type: application/json`. Field names are **camelCase** |
 | Timestamps | ISO 8601 UTC, e.g. `"2026-12-01T12:34:56.789Z"` |
 | IDs | UUID strings |
@@ -22,7 +22,7 @@ Changes to either must update this document in the same change.
 | Origin check | Every `POST`, `PUT`, `PATCH` and `DELETE` must carry an `Origin` header matching the configured frontend origin, or the response is `403` |
 | Pagination | `limit` (1–100, default 20) and `offset` (≥ 0, default 0) query parameters |
 | API docs | `/api/docs` and `/api/openapi.json` in development; off by default in production (`API_DOCS_ENABLED`), where both return `404` |
-| Proxy headers (production) | Internal, between the Cloudflare Pages Function and the API; never sent by the frontend's own code. See [Internal proxy headers](#internal-proxy-headers-production-d26) |
+| Proxy headers (production) | Internal, between the Cloudflare Worker and the API; never sent by the frontend's own code. See [Internal proxy headers](#internal-proxy-headers-production-d26) |
 
 ### Errors
 
@@ -47,26 +47,60 @@ Validation errors (`422`) use FastAPI's list form, limited to `loc`, `msg` and `
 | 409 | Conflict (email taken; session id owned by another user) |
 | 422 | Schema validation failed |
 | 429 | Too many login or registration attempts from this client (`Retry-After` header) |
-| 503 | Not ready: database unreachable (`/api/health` readiness check); or the password-hashing capacity is busy on login or registration (`Retry-After` header) |
+| 503 | Not ready: database unreachable (`/api/health` readiness check); or the password-hashing capacity is busy on login or registration (`Retry-After` header); in production also the Worker when its configuration is missing or invalid (no `Retry-After`) |
+| 502 | Production only, from the Worker: the API could not be reached, or answered something that is not an API response (a redirect off the API, or a non-JSON success body) |
+| 405, 413 | Production only, from the Worker: an unusual method (not `GET`, `HEAD`, `POST`, `PUT`, `PATCH`, `DELETE`, `OPTIONS`), or a request body over 64 KiB |
 
 ### Internal proxy headers (production, D26)
 
-Implemented in the backend in M7.2; the Cloudflare Pages Function that sends them is still to be built (M7 stage 3). This contract is what the Function must follow.
+Implemented in the backend in M7.2 and in the Cloudflare Worker in M7.3 (next section; first written as a Pages Function, moved to the Worker by D27); neither is deployed yet.
 
 | Header | Set by | Backend behaviour |
 |---|---|---|
-| `X-ReflexLab-Proxy-Secret` | The Pages Function, from its server-side secret (`PROXY_AUTH_SECRET` on Render) | Required on every request except `GET /api/health/live` when the secret is configured (always in production). Exactly one header; constant-time comparison; `403 { "detail": "Forbidden" }` otherwise. Removed before the application sees the request |
-| `X-ReflexLab-Client-IP` | The Pages Function, from Cloudflare's connection data (`CF-Connecting-IP`) | Trusted only after the proxy secret is verified. Used as the rate-limit key for login and registration: it must be a single IPv4 or IPv6 address; IPv6 counts per `/64`. Missing or invalid on those endpoints: `400` |
+| `X-ReflexLab-Proxy-Secret` | The Worker, from its secret `PROXY_AUTH_SECRET` (the same value as on its Render backend) | Required on every request except `GET /api/health/live` when the secret is configured (always in production). Exactly one header; constant-time comparison; `403 { "detail": "Forbidden" }` otherwise. Removed before the application sees the request |
+| `X-ReflexLab-Client-IP` | The Worker, from Cloudflare's connection data (`CF-Connecting-IP`) | Trusted only after the proxy secret is verified. Used as the rate-limit key for login and registration: it must be a single IPv4 or IPv6 address; IPv6 counts per `/64`. Missing or invalid on those endpoints: `400` |
 
-- **The Function must replace, not append:** it overwrites both headers on every forwarded request, so values sent by a browser never reach the API.
+- **The Worker must replace, not append:** it overwrites both headers on every forwarded request, so values sent by a browser never reach the API.
 - **Never trusted:** `X-Forwarded-For`, `X-Real-IP` and other forwarded headers. Uvicorn trusts forwarded headers only from `127.0.0.1` (its default), so they cannot change the client address or scheme behind Render's proxy.
 - **Local development:** no proxy secret is configured, so neither header is required and `X-ReflexLab-Client-IP` is ignored; the socket peer address is the rate-limit key.
+
+### Worker (production proxy, D27)
+
+Implemented and unit-tested in M7.3; **not deployed**. The Cloudflare Worker `reflextest` (`frontend/wrangler.jsonc`, entry `frontend/edge/worker.ts`) runs first only for `/api` and `/api/*` (`assets.run_worker_first`) and hands them to the proxy logic in `frontend/edge/apiProxy.ts`. Every other path is served by Workers Static Assets: files directly, React routes through the SPA fallback (`index.html`). If such a request does reach the Worker (an SPA deep link), it is answered through the assets binding with the static security headers, never by the proxy.
+
+**Bindings** (per Worker: production `reflextest`, preview `reflextest-preview`; never in frontend code):
+
+| Binding | Rule | Invalid or missing |
+|---|---|---|
+| `API_ORIGIN` (variable in `wrangler.jsonc`) | Exactly the Render service's `https://` origin, no path, query or credentials (a trailing `/` is allowed). The preview Worker points at the preview backend, never at production | `503`, nothing is forwarded |
+| `PROXY_AUTH_SECRET` (Worker secret, `wrangler secret put`) | The same value as its backend's `PROXY_AUTH_SECRET`; at least 32 visible ASCII characters; different for production and preview | `503`, nothing is forwarded |
+
+**Request** (browser → Worker → API):
+
+- **Target:** always `API_ORIGIN` + the incoming path + query. The path must be `/api` or start with `/api/` (checked again after URL normalisation), so no request can choose the host: the Worker is not an open proxy. Other paths: `404`.
+- **Method and body:** passed through; the body is read in full and limited to 64 KiB (`413`).
+- **Headers:** only `Accept`, `Content-Type`, `Cookie` and `Origin` are copied from the browser. The Worker then sets `X-ReflexLab-Proxy-Secret` from its secret and `X-ReflexLab-Client-IP` from `CF-Connecting-IP`, replacing anything the browser sent. `X-Forwarded-*`, `X-Real-IP`, `Authorization` and hop-by-hop headers are never forwarded.
+- **Client IP:** `CF-Connecting-IP` must be one IPv4 or IPv6 address (no list, no zone, no leading zeros); otherwise `400 { "detail": "Bad request" }` and nothing is forwarded.
+- **Redirects:** never followed (`redirect: "manual"`), so the secret and the cookie cannot reach another host.
+
+**Response** (API → Worker → browser):
+
+- **Passed through:** the status, the JSON body, `Content-Type`, a valid `Retry-After` (delay-seconds or any of the three HTTP-date forms; the same strict parser as the frontend, `src/api/retryAfter.ts`) and every `Set-Cookie` as its own header, attributes unchanged (`getSetCookie()`, or Workers' `getAll()`). No other upstream header is passed on.
+- **Always added:** `Cache-Control: no-store` and `X-Content-Type-Options: nosniff`. `_headers` rules do not apply to Worker responses.
+- **Redirects:** a `Location` on the API's own host (FastAPI's trailing-slash redirect says `http://<render-host>/api/...`) or a relative one becomes a path on the public origin, such as `/api/sessions`. A redirect anywhere else, or off `/api`, becomes `502`.
+- **Non-API answers:** an error status with a non-JSON body (an error page from Render's edge) keeps its status and `Retry-After` but gets the generic JSON body `{ "detail": "The service is temporarily unavailable. Try again in a moment." }` (`5xx`) or `{ "detail": "Request failed" }` (`4xx`). A `2xx` with a non-JSON body (for example a wake-up page) becomes `502`, so it can never look like a saved result.
+- **Upstream unreachable** (DNS, TLS or connection failure): `502` with the generic body. An HTTP error that the API itself answers (for example `429`, `503`, `401`) is not an unreachable upstream: it passes through unchanged.
+- **Logs** name the problem (which setting is invalid, that the upstream failed) and never a secret, a URL or the upstream host.
 
 **Client handling (M6, D25).** The status codes and bodies above are unchanged; this describes only how the React client presents them.
 
 - The client never displays a server `detail` string verbatim. It maps statuses to its own messages; for `422` it reads only the field name from `loc`.
 - A `401` on a request made while the user was logged in is shown as an expired session on the login page. A `401` from the startup `GET /api/auth/me` is shown as a normal logged-out state.
 - Network errors, timeouts and `5xx` never log the user out on the client: `GET /api/auth/me` leads to the "can't reach the server" state, and data requests to an error with Retry.
+- **M7.3:**
+  - login and registration show `429` as "Too many attempts" with the wait from `Retry-After` (the same text whether or not the account exists), `503` as "busy or briefly unavailable" with the wait, `502`/`504`, network errors and timeouts as "can't reach the server" with an explanation that the API may be waking up after inactivity (about a minute), and other statuses as a generic server error. Nothing is retried automatically;
+  - `GET /api/auth/me` has a 60 s client timeout (every other request keeps 10 s), because it is usually the request that wakes a sleeping API. After 5 s of waiting, the page explains the possible cold start; the dashboard also offers Play, since the game needs no server;
+  - the play flow's submission and retry rules (§6.3) are unchanged; only its messages mention the possible cold start, and a `429` on `POST /api/sessions` gets its own text with a manual Retry.
 
 ## 2. Authentication cookie
 
@@ -136,7 +170,7 @@ Public (M7.2, D26). A **liveness check**: it reports that the API process is ser
 | 200 | `{ "status": "ok" }` |
 
 - **Callers:** Render's health check and any uptime monitor. `/api/health` stays the readiness check that includes the database; use that one only manually or in deployment smoke tests.
-- **Proxy secret:** the exact `GET /api/health/live` is the only request exempt from the proxy secret check, because Render's health check reaches the service directly rather than through the Pages Function.
+- **Proxy secret:** the exact `GET /api/health/live` is the only request exempt from the proxy secret check, because Render's health check reaches the service directly rather than through the Worker.
 
 ### `POST /api/auth/register`
 
@@ -179,7 +213,7 @@ Public, origin-checked, no body. Idempotent: it succeeds whether or not the call
 
 ### `GET /api/auth/me`
 
-Requires auth.
+Requires auth. The client allows it 60 s (M7.3), because after inactivity it is usually the request that wakes the production API.
 
 | Status | Body |
 |---|---|

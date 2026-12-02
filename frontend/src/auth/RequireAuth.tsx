@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react'
 import { Navigate, useLocation } from 'react-router'
 
-import { Loading, ServerUnavailable } from '../components/StatusMessages'
+import { CheckingLogin, ServerUnavailable } from '../components/StatusMessages'
 import { authStore, useAuth } from './authStore'
 import type { FromState } from './redirect'
 
@@ -15,7 +15,7 @@ export function RequireAuth({ children }: { children: ReactNode }) {
 
   switch (auth.status) {
     case 'unknown':
-      return <Loading>Checking your login…</Loading>
+      return <CheckingLogin />
     case 'unavailable':
       // Never treated as logged out (D23): no redirect, offer a retry of the auth check.
       return <ServerUnavailable onRetry={() => void authStore.load()} />
