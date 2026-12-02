@@ -13,8 +13,8 @@
 | M2 Authentication | 3 | ✅ Done (`44b82bf`; merged in PR #2) |
 | M3 Unity game | 4–5 | ✅ Done (`174b347`; manual gameplay review passed; merged into `main` in PR #3 as merge commit `f39cb91`) |
 | M4 Sessions end to end | 6–7 | ✅ Done (design `320bf68`, merged in PR #5; code `8fd05eb`, merged into `main` in PR #6 as merge commit `5b3fb76`; manual acceptance tests passed) |
-| M5 Statistics and history | 8 | 🔍 Implemented on `m5/history-and-stats` (design `dcc234b`, merged in PR #7); awaiting review ([plan](#m5-statistics-and-history-day-8)) |
-| M6 Hardening and polish | 9 | — |
+| M5 Statistics and history | 8 | ✅ Done (design `dcc234b`, merged in PR #7; code `4b4caaa`, merged into `main` in PR #8 as merge commit `ff275a3`) |
+| M6 Visual polish, UX and error handling | 9 | 📝 Design agreed, on `m6/polish-and-error-handling` ([plan](#m6-visual-polish-ux-and-error-handling-day-9)) |
 | M7 Deployment | 10+ | Blocked on the cost decision |
 
 Every milestone ends with:
@@ -298,7 +298,7 @@ Recorded as D22 (play flow, pending submission and storage) and D23 (client auth
 
 ## M5: Statistics and history (Day 8)
 
-**Status:** design agreed with the user and merged (`dcc234b`, PR #7, 2026-12-02); implemented on branch `m5/history-and-stats`, awaiting review. See **Delivered (M5)** at the end of this section.
+**Status:** ✅ done. Design `dcc234b` (merged in PR #7) and implementation `4b4caaa` (merged in PR #8 as merge commit `ff275a3`, 2026-12-02). See **Delivered (M5)** at the end of this section.
 
 **Goal:** a logged-in user sees their statistics and trend on the dashboard, browses their saved sessions page by page, and opens any session to see its attempts. Guests keep playing freely and never see private data.
 
@@ -445,12 +445,244 @@ Recorded as D24 in [architecture §12](architecture.md#12-decision-log). The API
 
 **🎯 Milestone: history and statistics.** Play several games → the dashboard shows the right numbers and trend → the history lists them page by page → each detail matches its game.
 
-## M6: Hardening and polish (Day 9)
+## M6: Visual polish, UX and error handling (Day 9)
 
-- Loading, empty and error states. A pass over 401 handling on every page (M4 covers the play flow, M5 the history routes). Timing disclaimer on the play page.
-- Unity visual polish within the shapes-and-text constraint.
-- README: overview, architecture diagram, local setup, screenshots.
-- Pass through the docs to match the implementation.
+**Status:** design agreed with the user (2026-12-02); documentation first, on branch `m6/polish-and-error-handling`.
+
+**Goal:** the app looks like one coherent product, works at phone, tablet and desktop widths in both themes, is usable by keyboard, and recovers from every error with a clear message and a way forward. This is a polish pass on the M0–M5 app, not a redesign: routes, data, auth and the play flow stay as they are.
+
+### Agreed decisions
+
+Recorded as D25 in [architecture §12](architecture.md#12-decision-log).
+
+**Scope**
+
+- Frontend only: styling, layout, accessibility, error recovery, the theme choice, the session-expired notice, the favicon, the README and a documentation pass.
+- **Unchanged:**
+  - the REST API, the backend and the database (no migration);
+  - the bridge contract and the persistent Unity instance (D19);
+  - the play flow and pending submission (D22);
+  - the auth states (D23), apart from the `expired` reason below;
+  - the M5 metrics and routes (D24).
+- **Unity is not modified, rebuilt or reconfigured:** no C#, scene, package, Player Settings or compression changes. Unity-side ideas go to the backlog and need separate approval.
+- **No new dependencies.** Everything is CSS custom properties plus a few small React pieces.
+
+**Visual system**
+
+- **Identity:** a measurement instrument, taken from the game itself:
+  - the game's dark slate panel (`#1f2430`) is the surface language;
+  - the signal green is the single accent (primary buttons, the trend line, focus rings);
+  - outcome colours match the game: green for valid, red for too early, amber for too slow.
+- **Design tokens:** CSS custom properties in `index.css` for colours (background, surface, text, muted text, border, accent, danger, warning, focus), spacing, radius, font sizes and one shadow, each with a light and a dark value. Components use tokens instead of one-off values.
+- **Contrast:** token values meet WCAG AA in both themes: 4.5:1 for text, and 3:1 for UI components and focus rings. Where the raw signal green is too light for text or button backgrounds, a darker shade of it is used.
+- **Base styles:**
+  - one button style shared by `<button>` and link buttons, in three variants: primary, secondary and quiet;
+  - styled inputs and links;
+  - cards for grouped content, with thin borders, one radius and one soft shadow.
+- **Numbers as the hero:** statistics and reaction times use tabular figures (`font-variant-numeric: tabular-nums`), with the unit (`ms`) smaller than the value. The system font stays, so there is no font download.
+- **Outcome chips:** small labelled badges ("Valid", "Too early", "Too slow") in the result view and on the detail page. The text always carries the meaning; colour only reinforces it.
+- **Restraint:** no gradients, illustrations or decorative animation. Only short hover and focus transitions, which are switched off under `prefers-reduced-motion`.
+
+**Themes: light, dark and a manual choice**
+
+- Both themes get equal attention in implementation and testing.
+- **Default:** follow the operating system (`prefers-color-scheme`).
+- **Theme control:** a small labelled control in the header with three choices: **System** (the default), **Light** and **Dark**. It is a native `<select>`, so it needs no custom widget.
+- **Storage:**
+  - the choice is stored in `localStorage` under one key (`reflexlab-theme`, value `light` or `dark`); System removes the key;
+  - this is a display preference only: no session data, result or credential is ever stored there (D22, D23);
+  - an invalid value, or a storage error such as a blocked or private-mode store, falls back to System without an error message.
+- **Applying the theme:** a `data-theme` attribute on `<html>` sets the token values and `color-scheme`. A few lines of blocking script in the `<head>` of `index.html` apply the stored choice before the first paint, so there is no flash of the wrong theme. If M7 adds a Content Security Policy, this inline script gets a hash entry.
+- **The game panel** keeps its own fixed colours in both themes, because Unity draws them.
+
+**Responsive layout**
+
+- **One breakpoint at 640 px** for narrow screens, verified at 360, 390, 820 and 1280 px.
+- **No horizontal page scroll at any width.** Wide content scrolls inside its own container only.
+- **Header:**
+  - at 640 px and below it has two rows: the brand and account controls on top, the navigation below;
+  - the email address is truncated with an ellipsis, with the full address in a `title`;
+  - nothing in the header wraps awkwardly or overflows.
+- **Touch targets:** at least 44 px high on narrow screens.
+
+**Accessibility**
+
+- **Skip link** ("Skip to content") to `<main id="main">`.
+- The header `nav` is labelled ("Main"). `NavLink` keeps marking the current page with `aria-current`.
+- **Focus:** a visible `:focus-visible` ring, built from tokens, on every interactive element, in both themes.
+- **Page titles:** each route sets `document.title` to `<Page> · Reflex Lab`, for example "History · Reflex Lab" or "Session not found · Reflex Lab". The guest dashboard uses "Reflex Lab".
+- **Scroll position:** a new navigation (push or replace, including a history page change) scrolls to the top. Back and forward (`POP`) keep the browser's behaviour.
+- The semantic structure stays: one `main`, one `h1` per page, real tables for tabular data, and the chart as `role="img"` with its text summary.
+
+**Error handling and recovery**
+
+- **Error boundary** around the routed page content, below the header, so the header and navigation keep working:
+  - the fallback reads "Something went wrong", with **Reload page** and **Go to the dashboard**;
+  - it resets when the location changes;
+  - the error is logged to the console only; no message or stack trace is shown;
+  - on `/play` the game component unmounts like any route change, so the Unity host hides and pauses the instance and keeps it (D19).
+- **Unity load failure:**
+  - a friendly message ("The game couldn't be loaded. Check your connection and try again.") with **Retry**; the raw error goes to the console only;
+  - Retry starts a new creation attempt through the existing host, which already clears a failed creation, and the script loader already forgets a failed `loader.js`;
+  - there is still never more than one instance.
+- **Session-expired notice:**
+  - the auth store's `anonymous` state gets an optional `reason: 'expired'`. It is set only when a request made while `authenticated` returns `401`: the data hook's `401`, or the `401` from `POST /api/sessions`. Both already call `markAnonymous()`;
+  - the login page then shows "Your session has expired. Log in again to continue." above the form;
+  - **no notice** after a deliberate logout, on a startup `/api/auth/me` `401` (which cannot be told apart from never having logged in), or for a guest;
+  - the reason is cleared by the next successful login or registration, or by a logout;
+  - **unchanged:**
+    - network errors, timeouts and `5xx` never make the user anonymous: `/api/auth/me` still sets `unavailable`, and data pages still show their error with Retry;
+    - `RequireAuth`'s redirect and return (D24);
+    - the pending submission's owner binding (D22);
+    - there are no timers or polling (D23).
+- **Error copy:** messages say what happened and what to do next. They never show server `detail` strings, stack traces, request URLs or internal identifiers. The only status code shown is the existing one in the play page's generic "unexpected status" explanation (D22).
+
+**401 review across all pages (deferred from M4, done in this design)**
+
+| Where | Behaviour | Result |
+|---|---|---|
+| Startup `/api/auth/me` | `401` → `anonymous`; network error, timeout or `5xx` → `unavailable` with Retry | Correct, unchanged |
+| Login and register | Each of `401`, `403`, `409`, `422` and network errors has its own message | Correct, unchanged |
+| Logout | `204`; a network failure keeps the state and shows an error | Correct, unchanged |
+| `POST /api/sessions` | `401` → `anonymous`; the pending submission waits for its owner (D22) | Correct; now sets `expired` |
+| History, detail, dashboard | `401` → `anonymous`; `RequireAuth` redirects to login and back; the dashboard shows the guest view | Correct; now sets `expired` |
+| Header after expiry | Switches to Log in / Register as soon as a request returns `401` | Correct, unchanged |
+
+The only gap found was that an expiry looked the same as a deliberate logout. The notice above closes it.
+
+**Play page**
+
+- **Game container:**
+  - 16:9 on wide screens and **4:5 at 640 px and below**, so Unity's UI (which scales with the screen size, reference 960×540, match 0.5) is readable on phones. This is a frontend change only; the audit verified 4:5 at 390 px with the layout intact;
+  - the container is capped to the visible viewport height below the header, shrinking its width to keep its shape, so a landscape phone shows the whole game;
+  - no game UI may be cropped in any state: idle, waiting, signal, feedback and completed.
+- **Timing disclaimer** (architecture §5), short and muted, below the game: "Times are measured in your browser and include display, system and input-device delays. Compare results on the same device and browser; they are not lab-grade measurements."
+- **Result view:** a card with the outcome chips, the summary in tabular figures, and a clearer save-status line. The M4 logic, states and buttons are unchanged.
+
+**Dashboard, history and detail**
+
+- **Dashboard:**
+  - stat tiles with tabular values and a smaller unit;
+  - the outcome counts are kept;
+  - the guest view has the same content as a short welcome card with one clear **Play** button.
+- **Trend chart** (still hand-written SVG):
+  - the chart measures its container width (`ResizeObserver`) and draws in real pixels, so labels stay at a readable 12 px and the line keeps its weight on phones;
+  - two or three faint guide lines and a "lower is faster" hint;
+  - gaps, the isolated-point dot, the accessible summary and the hidden value list are unchanged.
+- **History:**
+  - a real `<table>` in a scroll container: the page never scrolls sideways;
+  - at 640 px and below:
+    - only the date, valid attempts, best and average are visible;
+    - the date is short (for example "2 Dec, 14:05");
+    - false starts and timeouts stay on the detail page;
+  - columns are hidden with CSS, which also removes them from the accessibility tree consistently. The short and long dates are two spans in one `<time>` element, and exactly one is displayed;
+  - if the table still overflows, it scrolls inside its container, which is keyboard-focusable and labelled.
+- **Detail:** outcome chips in the attempts table and a summary card. The not-found texts get friendlier wording and the same links as before.
+
+**Loading and stability**
+
+- **Unity loading progress (N1, included):**
+  - the bar shows the real value from Unity's own `onProgress` callback, which the host already receives. Unity reports download progress up to 90% from the bytes loaded, then 100% when the instance is ready;
+  - the page shows a `<progress>` bar with "Downloading… N%", then "Starting the game…" for the final phase;
+  - no fabricated numbers. If a build reports no progress (for example a compressed production build without content lengths), the bar stays indeterminate.
+- **Layout stability (N2):**
+  - loading states reserve roughly the space of their content (tiles, chart, table), so the page does not jump when data arrives;
+  - the game container already reserves its shape.
+- **Favicon (N3):** a simple target mark in the signal green (rings around a dot), replacing the plain green circle in `public/favicon.svg`.
+- **Deferred:** highlighting the best session in the history or the chart (N4).
+
+**README and documentation (final step)**
+
+- **A new top-level `README.md` for portfolio reviewers:**
+  - overview and purpose;
+  - main features;
+  - the technology stack;
+  - a high-level architecture diagram in Mermaid;
+  - local development setup;
+  - screenshots of the finished app;
+  - links to the detailed docs instead of repeating them.
+- **Screenshots:**
+  - taken only after the UI work is complete, from the real app with a seeded test account;
+  - stored in `docs/screenshots/`;
+  - a small set: the dashboard and play page at desktop width in both themes, plus history and play on a phone;
+  - compressed PNGs of a few hundred KB each at most.
+- **Documentation pass:** `CLAUDE.md`, the architecture document, the contract and this plan are updated to match the implementation, including the test counts in the validation table.
+
+### Already in place (do not rebuild)
+
+- `game/unityHost.ts` (the persistent instance, a failed creation retried on the next attach), `game/unityLoader.ts` (forgets a failed `loader.js`, passes `onProgress`), and `game/UnityGame.tsx` (the loading and error status).
+- `auth/authStore.ts` (four states, `markAnonymous`), `auth/RequireAuth.tsx`, `api/useApiResource.ts` (`401` → `markAnonymous`), `game/playSession.ts` (`401` → `markAnonymous`).
+- `components/StatusMessages.tsx` (`Loading`, `ServerUnavailable`, `LoadError`), `components/TrendChart.tsx`, `components/AttemptsTable.tsx`, `format.ts`.
+
+### Planned tests
+
+- **Frontend (Vitest):**
+  - **theme:**
+    - System by default;
+    - choosing Light or Dark sets `data-theme` and stores it; System removes the key;
+    - an invalid stored value and a throwing `localStorage` fall back to System;
+    - the head script and the control agree on the stored value;
+  - **error boundary:**
+    - a throwing page shows the fallback without the error text;
+    - the header still works;
+    - navigating resets it;
+  - **page titles** for every route, including the not-found pages;
+  - **scroll reset:** a push navigation scrolls to the top; `POP` does not;
+  - **session expired:**
+    - a `401` on history while authenticated → login page with the notice;
+    - a `401` on `POST /api/sessions` sets `expired`;
+    - a deliberate logout, a startup `401` and a guest show no notice;
+    - a later login clears it;
+    - a network error or `5xx` never sets `anonymous`;
+  - **Unity load failure:**
+    - a friendly message without the raw error;
+    - Retry attaches again and creates at most one instance;
+    - progress shows the reported value, and "Starting the game…" at 90% and above;
+  - **trend chart:** the `viewBox` follows the measured width (with a `ResizeObserver` stub), and labels keep their size;
+  - **history:** both date forms are rendered, with the narrow-screen classes on the false-start and timeout columns;
+  - **accessibility:**
+    - the skip link targets `main`;
+    - the nav is labelled;
+    - the theme control has a label;
+  - **play page:** the timing disclaimer is present;
+  - every existing test keeps passing (225 before M6).
+- **Backend:** no changes; 172 tests must still pass.
+- **Unity:** no changes; the 37 EditMode tests must still pass.
+- **Manual browser acceptance (real browser, both themes, with the theme set by the control and by the OS):**
+  - **widths 360, 390, 820 and 1280 px:** no horizontal page scroll on any page, and the header is usable;
+  - **play on a phone:**
+    - 4:5 and readable;
+    - no cropped UI in idle, waiting, signal, feedback and completed;
+    - playable by touch;
+    - landscape fits the viewport;
+    - the instance is kept across navigation (D19);
+  - **keyboard only:**
+    - the skip link;
+    - a visible focus ring on every control;
+    - the theme control;
+    - play with Space after focusing the game;
+  - **history on a phone:** readable without sideways page scrolling; the detail page shows the outcome chips with text;
+  - **session expired:** restart the API without `JWT_SECRET`, then trigger a request → the notice on the login page; a deliberate logout → no notice;
+  - **failures:**
+    - with the API stopped, the error states and Retry;
+    - with the Unity build folder temporarily renamed, the load-failure message and Retry;
+  - **regressions:**
+    - the M4 play flow: guest save after login, automatic save, reload with a pending submission;
+    - the M5 history, detail and dashboard values.
+
+### Implementation sequence
+
+1. **Documentation** (this change): the agreed design in this plan, D25 in the architecture document, the related notes in the contract and `CLAUDE.md`, and the fixed M5 status rows. Review before any code.
+2. **Design tokens and base styles:** colours, type, spacing, buttons, inputs, links, cards and focus rings, in both themes; then the theme control with its head script and tests.
+3. **Responsive app shell:** the two-row header on narrow screens, email truncation, touch targets.
+4. **Accessibility:** the skip link, the nav label, focus states, and a check of the semantic structure.
+5. **App-wide reliability:** the error boundary, page titles, scroll reset and the session-expired notice, with their tests.
+6. **Play page:** the responsive game container, Unity load failure and Retry, loading progress, the timing disclaimer and result styling, with their tests.
+7. **Dashboard, history, detail and trend chart:** tiles, the responsive history, outcome chips and the measured chart, with their tests.
+8. **Loading stability and favicon.**
+9. **Validation:** every suite in the `CLAUDE.md` validation table, plus the manual browser acceptance above at four widths and in both themes.
+10. **README, architecture diagram and final screenshots,** then the documentation pass with the final test counts.
+11. **Review gate:** a report, then stop. Nothing is committed or pushed without the user's approval.
 
 ## M7: Deployment (Day 10+). Blocked until the cost decision
 
@@ -479,3 +711,6 @@ Recorded as D24 in [architecture §12](architecture.md#12-decision-log). The API
 - GameCI Unity builds
 - CloudFront / S3 hosting
 - Account deletion UI
+- Highlighting the best session in the history and the trend chart (N4, deferred from M6)
+- Unity-side visual polish (larger portrait text, palette alignment with the web UI): needs approval, a rebuild and a check of the WebGL settings policy
+- Moving focus to the page heading after navigation

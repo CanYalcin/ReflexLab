@@ -4,9 +4,9 @@ Minimal browser-based reaction time test. A Unity WebGL game is embedded in a Re
 
 Read before working on a feature:
 
-- [docs/architecture.md](docs/architecture.md): decisions (decision log D1–D24), component boundaries, Unity lifecycle, game rules and timing, security model, data model.
+- [docs/architecture.md](docs/architecture.md): decisions (decision log D1–D25), component boundaries, Unity lifecycle, game rules and timing, security model, data model.
 - [docs/api-contract.md](docs/api-contract.md): REST endpoints and the Unity ↔ React bridge contract (SessionResult v1).
-- [docs/development-plan.md](docs/development-plan.md): milestones, scope, current status, the M4 design, and the **agreed M5 design**.
+- [docs/development-plan.md](docs/development-plan.md): milestones, scope, current status, the M4 and M5 designs, and the **agreed M6 design**.
 
 ## Project status
 
@@ -17,8 +17,9 @@ Read before working on a feature:
 | M2 Backend authentication | ✅ Merged (PR #2) |
 | M3 Reaction game (Unity + minimal React result view) | ✅ Merged (PR #3) |
 | M4 Sessions end to end | ✅ Merged (PR #5 design, PR #6 code) |
-| **M5 Statistics and history** | **Implemented on `m5/history-and-stats` (design merged in PR #7); awaiting review** ([plan](docs/development-plan.md#m5-statistics-and-history-day-8)) |
-| M6 Hardening, M7 Deployment | Planned (M7 blocked on the cost decision) |
+| M5 Statistics and history | ✅ Merged (PR #7 design, PR #8 code) |
+| **M6 Visual polish, UX and error handling** | **Design agreed; documentation first on `m6/polish-and-error-handling`** ([plan](docs/development-plan.md#m6-visual-polish-ux-and-error-handling-day-9)) |
+| M7 Deployment | Planned (blocked on the cost decision) |
 
 ## Essentials (details in the linked docs)
 
@@ -40,6 +41,13 @@ Read before working on a feature:
   - The dashboard (`/`) is public: guests see an introduction and Play, logged-in users their statistics and a hand-written SVG trend chart. `/history` and `/history/:id` require login (`RequireAuth`: waits while `unknown`, shows an error with Retry while `unavailable`, redirects `anonymous` users to `/login` and back).
   - History is ordered `created_at DESC, id DESC`, 20 per page (`?page=N`); another user's session and a missing one return the same `404`. Statistics cover only the caller's data, are computed at read time (never stored), and the average is weighted by valid attempt, rounded half up as in M4.
   - [Plan](docs/development-plan.md#m5-statistics-and-history-day-8), [contract §4](docs/api-contract.md#4-endpoints).
+- **M6 visual polish, UX and error handling (agreed design, D25):**
+  - Plain CSS on design tokens (custom properties). The identity comes from the game: slate surfaces, signal green as the single accent, and green/red/amber outcome colours always with a text label. Tabular figures, WCAG AA in both themes. No CSS framework, UI library or other new dependency.
+  - Themes follow `prefers-color-scheme`. A header control (System, Light, Dark) overrides it; the choice is the only `localStorage` entry (`reflexlab-theme`) and is applied before the first paint.
+  - One 640 px breakpoint: a two-row header; a 4:5 game container capped to the viewport height (16:9 above); a compact history table. The page never scrolls horizontally. Skip link, labelled nav, focus rings and a title per route.
+  - An error boundary with a generic fallback; a Unity load-failure Retry; a timing disclaimer on the play page.
+  - An `expired` reason on `anonymous` after a `401` to a request made while logged in, explained on the login page. Never after logout or a startup `401`; network errors and `5xx` never log out.
+  - Unity, the bridge, D19, D22, D23 (apart from that reason) and D24 are unchanged. The README with screenshots comes last ([plan](docs/development-plan.md#m6-visual-polish-ux-and-error-handling-day-9)).
 
 ## Technology stack (exact versions in the lockfiles)
 
