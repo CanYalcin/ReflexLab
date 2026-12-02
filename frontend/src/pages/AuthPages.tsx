@@ -11,6 +11,7 @@ import {
   type Mode,
 } from '../auth/credentials'
 import { redirectTarget } from '../auth/redirect'
+import { usePageTitle } from '../shell/pageTitle'
 
 export function LoginPage() {
   return <AuthForm mode="login" />
@@ -27,13 +28,16 @@ function AuthForm({ mode }: { mode: Mode }) {
   const [password, setPassword] = useState('')
   const [errors, setErrors] = useState<FieldErrors>({})
   const [submitting, setSubmitting] = useState(false)
+  const isLogin = mode === 'login'
+  usePageTitle(isLogin ? 'Log in' : 'Register')
 
   // Logged in (also right after a successful submit): go back to where the user came from.
   if (auth.status === 'authenticated') {
     return <Navigate to={redirectTarget(location.state)} replace />
   }
 
-  const isLogin = mode === 'login'
+  // A session that ended while logged in (D25); never after a deliberate logout or for a guest.
+  const expired = isLogin && auth.status === 'anonymous' && auth.reason === 'expired'
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -55,6 +59,11 @@ function AuthForm({ mode }: { mode: Mode }) {
   return (
     <section className="auth-page">
       <h1>{isLogin ? 'Log in' : 'Register'}</h1>
+      {expired && (
+        <p role="status" className="notice">
+          Your session has expired. Log in again to continue.
+        </p>
+      )}
       <form className="auth-form" noValidate onSubmit={(event) => void handleSubmit(event)}>
         {errors.form && (
           <p role="alert" className="form-error">
@@ -80,7 +89,7 @@ function AuthForm({ mode }: { mode: Mode }) {
           error={errors.password}
           hint={isLogin ? undefined : `${PASSWORD_MIN}–${PASSWORD_MAX} characters.`}
         />
-        <button type="submit" disabled={submitting}>
+        <button type="submit" className="primary" disabled={submitting}>
           {submitting ? 'Please wait…' : isLogin ? 'Log in' : 'Create account'}
         </button>
       </form>

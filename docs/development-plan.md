@@ -14,7 +14,7 @@
 | M3 Unity game | 4–5 | ✅ Done (`174b347`; manual gameplay review passed; merged into `main` in PR #3 as merge commit `f39cb91`) |
 | M4 Sessions end to end | 6–7 | ✅ Done (design `320bf68`, merged in PR #5; code `8fd05eb`, merged into `main` in PR #6 as merge commit `5b3fb76`; manual acceptance tests passed) |
 | M5 Statistics and history | 8 | ✅ Done (design `dcc234b`, merged in PR #7; code `4b4caaa`, merged into `main` in PR #8 as merge commit `ff275a3`) |
-| M6 Visual polish, UX and error handling | 9 | 📝 Design agreed, on `m6/polish-and-error-handling` ([plan](#m6-visual-polish-ux-and-error-handling-day-9)) |
+| M6 Visual polish, UX and error handling | 9 | 🔍 Implemented on `m6/polish-and-error-handling` (design `e01ffe0`, merged in PR #9); awaiting review ([plan](#m6-visual-polish-ux-and-error-handling-day-9)) |
 | M7 Deployment | 10+ | Blocked on the cost decision |
 
 Every milestone ends with:
@@ -447,7 +447,7 @@ Recorded as D24 in [architecture §12](architecture.md#12-decision-log). The API
 
 ## M6: Visual polish, UX and error handling (Day 9)
 
-**Status:** design agreed with the user (2026-12-02); documentation first, on branch `m6/polish-and-error-handling`.
+**Status:** design agreed with the user and merged (`e01ffe0`, PR #9, 2026-12-02); implemented on branch `m6/polish-and-error-handling` in reviewed steps (E1–E4, then N2, N3, README and docs), awaiting the final review. See **Delivered (M6)** at the end of this section.
 
 **Goal:** the app looks like one coherent product, works at phone, tablet and desktop widths in both themes, is usable by keyboard, and recovers from every error with a clear message and a way forward. This is a polish pass on the M0–M5 app, not a redesign: routes, data, auth and the play flow stay as they are.
 
@@ -553,10 +553,10 @@ The only gap found was that an expiry looked the same as a deliberate logout. Th
 **Play page**
 
 - **Game container:**
-  - 16:9 on wide screens and **4:5 at 640 px and below**, so Unity's UI (which scales with the screen size, reference 960×540, match 0.5) is readable on phones. This is a frontend change only; the audit verified 4:5 at 390 px with the layout intact;
+  - 16:9 on wide screens and **4:5 on narrow portrait screens** (640 px wide or less; landscape phones keep 16:9), so Unity's UI (which scales with the screen size, reference 960×540, match 0.5) is readable on phones. This is a frontend change only; the audit verified 4:5 at 390 px with the layout intact;
   - the container is capped to the visible viewport height below the header, shrinking its width to keep its shape, so a landscape phone shows the whole game;
   - no game UI may be cropped in any state: idle, waiting, signal, feedback and completed.
-- **Timing disclaimer** (architecture §5), short and muted, below the game: "Times are measured in your browser and include display, system and input-device delays. Compare results on the same device and browser; they are not lab-grade measurements."
+- **Timing disclaimer** (architecture §5), short and muted, below the game: "Reaction times are measured with your browser's clock and include delays from your display, device and input hardware. Use them to compare your own results on the same device, for fun; they are not laboratory-grade measurements."
 - **Result view:** a card with the outcome chips, the summary in tabular figures, and a clearer save-status line. The M4 logic, states and buttons are unchanged.
 
 **Dashboard, history and detail**
@@ -583,7 +583,7 @@ The only gap found was that an expiry looked the same as a deliberate logout. Th
 
 - **Unity loading progress (N1, included):**
   - the bar shows the real value from Unity's own `onProgress` callback, which the host already receives. Unity reports download progress up to 90% from the bytes loaded, then 100% when the instance is ready;
-  - the page shows a `<progress>` bar with "Downloading… N%", then "Starting the game…" for the final phase;
+  - the page shows a `<progress>` bar with "Downloading the game… N%" (N is the download share: the reported value divided by 0.9), then an indeterminate "Starting the game…" for the final phase; before Unity's first report, an indeterminate "Loading the game…";
   - no fabricated numbers. If a build reports no progress (for example a compressed production build without content lengths), the bar stays indeterminate.
 - **Layout stability (N2):**
   - loading states reserve roughly the space of their content (tiles, chart, table), so the page does not jump when data arrives;
@@ -684,6 +684,46 @@ The only gap found was that an expiry looked the same as a deliberate logout. Th
 10. **README, architecture diagram and final screenshots,** then the documentation pass with the final test counts.
 11. **Review gate:** a report, then stop. Nothing is committed or pushed without the user's approval.
 
+**Delivered (M6)**
+
+Built in reviewed steps on `m6/polish-and-error-handling`: E1 (tokens, base styles, theme control), E2 (app shell, accessibility, error boundary, titles, scroll reset, session-expired notice), E3 (play page), E4 (dashboard, history, detail), then N2, N3, the README and this documentation pass. Frontend only; no new dependencies; Unity, the WebGL build, the backend and the database are unchanged.
+
+- **Design system:** `index.css` holds design tokens as `light-dark()` custom properties (surfaces, text, accent, outcome colours, focus, spacing, radius, type, shadow), base styles for buttons (primary, secondary, quiet), inputs, links and cards, and a 2 px focus ring. Contrast was checked for every token pair (WCAG AA in both themes).
+- **Themes:** `theme/themeStore.ts`, `components/ThemeSelect.tsx` and an inline script in `index.html` that applies the stored choice before the first paint. Theme switches suppress transitions for two frames, so nothing fades between themes.
+- **App shell (`shell/`):** `PageErrorBoundary.tsx`, `pageTitle.ts` (`usePageTitle`) and `ScrollToTop.tsx`. Also a skip link, a labelled nav, a two-row header at 640 px and below, email truncation, and 44 px touch targets.
+- **Session-expired notice:** an optional `reason: 'expired'` on the auth store's `anonymous` state, set by `markAnonymous()`, and explained on the login page.
+- **Play page:**
+  - the game is 4:5 on narrow portrait screens and 16:9 otherwise, capped to the viewport height; on short screens the heading is hidden visually;
+  - real loading progress (`game/loadingPhase.ts`), and a friendly load failure with Retry through the existing host;
+  - the timing disclaimer;
+  - a result card with `SessionStats`, outcome chips and a styled save-status box.
+- **Data pages:**
+  - dashboard tiles with the reaction times first, outcome chips, and the trend in a card;
+  - the trend chart is drawn in real pixels (`components/useElementWidth.ts`), with three guide lines and "Lower is faster";
+  - the history table lives in a focusable scroll region, with short dates and two hidden columns on narrow screens;
+  - the detail page uses `SessionStats` and the chips, with a not-found card that links to the history and to Play.
+- **N2:** `components/Placeholders.tsx` reserves the space of the dashboard, the history table and the detail while they load; "Loading…" is still announced. **N3:** `public/favicon.svg`, a signal-green target on the game's slate panel.
+- **README:** `README.md` (features, stack, a Mermaid architecture diagram, local setup, tests) with five screenshots in `docs/screenshots/` (32–84 KB each), taken from the real app with a demo account.
+- **Deviations from the design, agreed during the step reviews:**
+  - the 4:5 shape also requires portrait orientation (landscape phones keep 16:9);
+  - the disclaimer wording follows the user's three points;
+  - the progress percentage is the download share (Unity's value divided by 0.9);
+  - the detail page shows "Session" with the date as a subtitle (a stable heading while loading);
+  - the layout test reads `index.css` through Node's `fs`, because Vitest empties CSS imports.
+- **Tests:** frontend 296 in 23 files (225 before), backend 172 (unchanged), Unity EditMode 37 (unchanged).
+- **Verified locally** (real API and database, headless Chromium, the M3 Development Build):
+  - **Layout:** no horizontal page overflow on any page at 360, 390, 820 and 1280 px, in both themes, as a guest and logged in.
+  - **The game:** 4:5 on 360/390 px portrait and 16:9 on 820/1280 px and on landscape 844×390 and 640×360, always fully in view, centred and unstretched.
+  - **Loading:** real progress (0–99% in steps that never went backwards, then "Starting"). A blocked loader script showed the friendly failure, and Retry used the same canvas with one instance.
+  - **Games:** guest and logged-in games were saved, the guest one after logging in, with the same UUID. A reload with a pending result kept the game unmounted until it was saved (M4).
+  - **Session expired:** an API restart showed the notice on the login page; a deliberate logout showed none.
+  - **Keyboard and themes:** every Tab stop on seven pages had a visible ring in both themes; System, Light and Dark worked and persisted.
+  - **Data:** dashboard values equal to read-only SQL; Back from a detail returned to the same history page.
+  - **Layout shift while loading** stayed at or below 0.023.
+- **Found, not changed (Unity, needs approval):** `GameBridge` and `GameController` share the `GameBridge` GameObject and both define `StartNewSession()`, so Unity's `SendMessage` runs the reset twice per message. It is harmless (the reset is idempotent; Pause and Resume use other method names) and has been so since M3.
+
+**🎯 Milestone: a polished, robust MVP.** The app works at phone, tablet and desktop widths in both themes, is usable by keyboard, recovers from every error with a clear next step, and has a README that introduces it.
+
 ## M7: Deployment (Day 10+). Blocked until the cost decision
 
 **Prerequisites, all needing your decision**
@@ -713,4 +753,5 @@ The only gap found was that an expiry looked the same as a deliberate logout. Th
 - Account deletion UI
 - Highlighting the best session in the history and the trend chart (N4, deferred from M6)
 - Unity-side visual polish (larger portrait text, palette alignment with the web UI): needs approval, a rebuild and a check of the WebGL settings policy
+- Unity: give `GameController.StartNewSession` another name (or make it non-public), so `SendMessage("GameBridge", "StartNewSession")` runs the reset once instead of twice (harmless today; found in M6; needs approval and a rebuild)
 - Moving focus to the page heading after navigation

@@ -1,32 +1,283 @@
+/* ==========================================================================
+   Design tokens (D25)
+   Light and dark values sit side by side in light-dark(). The used color-scheme picks one:
+   - System (no data-theme): color-scheme "light dark" follows prefers-color-scheme;
+   - Light or Dark: data-theme on <html> (set by src/theme/themeStore.ts and the index.html head
+     script) pins color-scheme, and with it every token below.
+   Contrast targets WCAG AA: 4.5:1 for text, 3:1 for UI components and focus rings.
+   ========================================================================== */
 :root {
-  font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
-  line-height: 1.5;
   color-scheme: light dark;
-  color: #1f2328;
-  background-color: #ffffff;
+
+  /* Surfaces: a faint grey page with white cards (light); slate taken from the game panel (dark). */
+  --color-bg: light-dark(#f4f5f7, #141821);
+  --color-surface: light-dark(#ffffff, #1f2430);
+  --color-surface-muted: light-dark(#eef0f3, #262c3a);
+  --color-border: light-dark(#d8dce2, #343c4c);
+  --color-border-strong: light-dark(#7c8594, #6f7a8e);
+
+  /* Text */
+  --color-text: light-dark(#1b2029, #e6e9ef);
+  --color-text-muted: light-dark(#555e6c, #a6aebb);
+
+  /* Signal green, the single accent. Darkened in the light theme so text and buttons pass AA. */
+  --color-accent: light-dark(#15803d, #22c55e);
+  --color-accent-hover: light-dark(#166534, #4ade80);
+  --color-on-accent: light-dark(#ffffff, #0b1a10);
+  --color-accent-text: light-dark(#15803d, #4ade80);
+
+  /* Outcomes, as in the game: valid green, too early red, too slow amber. Always with a label. */
+  --color-valid: var(--color-accent-text);
+  --color-danger: light-dark(#b91c1c, #f87171);
+  --color-warning: light-dark(#b45309, #fbbf24);
+
+  --color-focus: light-dark(#15803d, #4ade80);
+
+  /* The Unity game panel draws its own colours, so this one is the same in both themes. */
+  --color-game-panel: #1f2430;
+  --color-game-text: #e6e9ef;
+
+  /* Spacing scale */
+  --space-1: 0.25rem;
+  --space-2: 0.5rem;
+  --space-3: 0.75rem;
+  --space-4: 1rem;
+  --space-5: 1.5rem;
+  --space-6: 2rem;
+
+  /* Shape and depth: one radius, one soft shadow. */
+  --radius: 6px;
+  --radius-pill: 999px;
+  --shadow-color: light-dark(rgb(16 24 40 / 0.08), rgb(0 0 0 / 0.35));
+  --shadow: 0 1px 2px var(--shadow-color), 0 1px 3px var(--shadow-color);
+
+  /* Typography: the system font, no download. */
+  --font-sans: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  --font-size-sm: 0.875rem;
+  --font-size-base: 1rem;
+  --font-size-lg: 1.25rem;
+  --font-size-xl: 1.75rem;
+  --font-weight-medium: 500;
+  --font-weight-bold: 650;
+
+  --transition-fast: 120ms ease-out;
+
+  font-family: var(--font-sans);
+  line-height: 1.5;
+  color: var(--color-text);
+  background-color: var(--color-bg);
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    color: #e6edf3;
-    background-color: #0d1117;
-  }
+:root[data-theme='light'] {
+  color-scheme: light;
 }
 
+:root[data-theme='dark'] {
+  color-scheme: dark;
+}
+
+/* ==========================================================================
+   Base elements
+   ========================================================================== */
 body {
   margin: 0;
 }
 
+h1,
+h2,
+h3 {
+  line-height: 1.25;
+}
+
+a {
+  color: var(--color-accent-text);
+  text-underline-offset: 0.15em;
+}
+
+a:hover {
+  color: var(--color-accent-hover);
+}
+
+/* One visible focus ring for every control, in both themes. */
+:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 2px;
+}
+
+/* Buttons. <button> and .button-link share one look; variants: .primary, (default) secondary,
+   .quiet. */
+button,
+.button-link {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  min-height: 2.25rem;
+  padding: var(--space-1) var(--space-4);
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius);
+  background: var(--color-surface);
+  color: var(--color-text);
+  font: inherit;
+  font-weight: var(--font-weight-medium);
+  line-height: 1.2;
+  text-decoration: none;
+  cursor: pointer;
+  transition:
+    background-color var(--transition-fast),
+    border-color var(--transition-fast),
+    color var(--transition-fast);
+}
+
+button:hover,
+.button-link:hover {
+  background: var(--color-surface-muted);
+  color: var(--color-text);
+}
+
+button.primary,
+.button-link.primary {
+  border-color: var(--color-accent);
+  background: var(--color-accent);
+  color: var(--color-on-accent);
+  font-weight: var(--font-weight-bold);
+}
+
+button.primary:hover,
+.button-link.primary:hover {
+  border-color: var(--color-accent-hover);
+  background: var(--color-accent-hover);
+  color: var(--color-on-accent);
+}
+
+button.quiet,
+.button-link.quiet {
+  border-color: transparent;
+  background: transparent;
+  color: var(--color-text-muted);
+}
+
+button.quiet:hover,
+.button-link.quiet:hover {
+  background: var(--color-surface-muted);
+  color: var(--color-text);
+}
+
+button:disabled,
+.button-link.disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+button:disabled:hover,
+.button-link.disabled:hover {
+  background: var(--color-surface);
+}
+
+button.primary:disabled:hover {
+  background: var(--color-accent);
+}
+
+/* Inputs and selects */
+input,
+select {
+  min-height: 2.25rem;
+  box-sizing: border-box;
+  padding: var(--space-1) var(--space-2);
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius);
+  background: var(--color-surface);
+  color: var(--color-text);
+  font: inherit;
+}
+
+input:hover,
+select:hover {
+  border-color: var(--color-text-muted);
+}
+
+input[aria-invalid='true'] {
+  border-color: var(--color-danger);
+  box-shadow: 0 0 0 1px var(--color-danger);
+}
+
+/* Numbers that are compared (reaction times, counts) keep their columns. */
+.numeric,
+.data-table,
+.attempts-table,
+.stat-tile dd,
+.session-summary,
+.pagination-range,
+.trend-label {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Set for two frames while the theme changes (themeStore), so nothing fades between themes. */
+.theme-switching *,
+.theme-switching *::before,
+.theme-switching *::after {
+  transition: none !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition: none !important;
+  }
+}
+
+/* ==========================================================================
+   App shell
+   ========================================================================== */
+.skip-link {
+  position: absolute;
+  top: var(--space-2);
+  left: var(--space-4);
+  z-index: 10;
+  padding: var(--space-2) var(--space-4);
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius);
+  background: var(--color-surface);
+  color: var(--color-text);
+  font-weight: var(--font-weight-medium);
+  transform: translateY(-200%);
+}
+
+.skip-link:focus {
+  transform: none;
+}
+
+/* Wide screens: one row. The auth area may shrink (the email truncates), nothing else does. */
 .app-header {
   display: flex;
   align-items: center;
-  gap: 2rem;
+  gap: var(--space-5);
   padding: 0.75rem 1.5rem;
-  border-bottom: 1px solid color-mix(in srgb, currentColor 15%, transparent);
+  border-bottom: 1px solid var(--color-border);
+  background: var(--color-surface);
+}
+
+.app-header > :not(.auth-nav) {
+  flex-shrink: 0;
 }
 
 .brand {
-  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-weight: var(--font-weight-bold);
+  letter-spacing: -0.01em;
+}
+
+/* The signal: the game's green dot, the only mark. */
+.brand::before {
+  content: '';
+  width: 0.7rem;
+  height: 0.7rem;
+  border-radius: 50%;
+  background: var(--color-accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-accent) 25%, transparent);
 }
 
 .app-header nav {
@@ -35,14 +286,60 @@ body {
 }
 
 .app-header a {
-  color: inherit;
+  color: var(--color-text-muted);
   text-decoration: none;
-  opacity: 0.7;
+}
+
+.app-header a:hover {
+  color: var(--color-text);
 }
 
 .app-header a.active {
-  opacity: 1;
+  color: var(--color-text);
   font-weight: 600;
+}
+
+.auth-nav {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.75rem;
+  min-width: 0;
+  margin-left: auto;
+}
+
+.auth-nav > * {
+  flex-shrink: 0;
+}
+
+/* Long addresses truncate; the full address is in the title attribute. */
+.auth-nav > .auth-email {
+  flex-shrink: 1;
+  min-width: 0;
+  max-width: 20rem;
+  overflow: hidden;
+  color: var(--color-text-muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.theme-select {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin-left: auto;
+  color: var(--color-text-muted);
+  font-size: var(--font-size-sm);
+}
+
+/* With the auth area present, it takes the free space and the theme control follows it. */
+.auth-nav + .theme-select {
+  margin-left: 0;
+}
+
+.theme-select select {
+  min-height: 2rem;
+  font-size: var(--font-size-sm);
 }
 
 main {
@@ -51,14 +348,149 @@ main {
   padding: 1.5rem;
 }
 
+/* Focused by the skip link only; the content itself needs no ring. */
+main:focus {
+  outline: none;
+}
+
+/* Narrow screens (D25): two header rows, brand and account on top, navigation and theme below;
+   44 px touch targets; less page padding. */
+@media (max-width: 640px) {
+  .app-header {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    grid-template-areas:
+      'brand auth auth'
+      'nav nav theme';
+    gap: var(--space-1) var(--space-3);
+    padding: var(--space-2) var(--space-4);
+  }
+
+  .brand {
+    grid-area: brand;
+  }
+
+  .app-header nav {
+    grid-area: nav;
+    gap: 0;
+    margin-left: calc(-1 * var(--space-2));
+  }
+
+  .app-header nav a {
+    display: inline-flex;
+    align-items: center;
+    min-height: 2.75rem;
+    padding: 0 var(--space-2);
+  }
+
+  .auth-nav {
+    grid-area: auth;
+    flex-wrap: wrap;
+    margin-left: 0;
+    row-gap: 0;
+  }
+
+  /* The email fills the space left of Log out and truncates there, so the two share one line. */
+  .auth-nav > .auth-email {
+    flex: 1 1 0;
+    max-width: none;
+    text-align: right;
+  }
+
+  /* A logout error takes its own line instead of squeezing the email. */
+  .auth-nav > [role='alert'] {
+    flex-basis: 100%;
+    text-align: right;
+  }
+
+  .theme-select {
+    grid-area: theme;
+    justify-self: end;
+    margin-left: 0;
+  }
+
+  /* The select keeps its accessible name; the visible word would crowd the row. */
+  .theme-select-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  button,
+  .button-link,
+  input,
+  select,
+  .theme-select select {
+    min-height: 2.75rem;
+  }
+
+  main {
+    padding: var(--space-4);
+  }
+}
+
+/* ==========================================================================
+   Play page (D25)
+   The page is one centred column as wide as the game. The game keeps its shape (16:9, or 4:5 on
+   narrow portrait screens) and is capped so it fits below the header: its width is limited by
+   (viewport height - reserve) x ratio. The reserve is the header, page padding and heading above
+   the game; on short (landscape phone) screens the heading is hidden visually and the reserve
+   shrinks, so the whole game stays visible.
+   ========================================================================== */
+.play {
+  --game-reserve: 12rem;
+  --game-ratio-w: 16;
+  --game-ratio-h: 9;
+
+  width: min(100%, 960px, calc((100vh - var(--game-reserve)) * var(--game-ratio-w) / var(--game-ratio-h)));
+  width: min(100%, 960px, calc((100dvh - var(--game-reserve)) * var(--game-ratio-w) / var(--game-ratio-h)));
+  margin-inline: auto;
+}
+
+@media (max-width: 640px) and (orientation: portrait) {
+  .play {
+    --game-reserve: 14rem;
+    --game-ratio-w: 4;
+    --game-ratio-h: 5;
+  }
+}
+
+@media (max-height: 500px) {
+  .play {
+    --game-reserve: 6rem;
+  }
+
+  .play > h1 {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+}
+
+@media (max-height: 500px) and (max-width: 640px) {
+  .play {
+    --game-reserve: 8.5rem;
+  }
+}
+
 .unity-game {
   position: relative;
   width: 100%;
-  max-width: 960px;
-  aspect-ratio: 16 / 9;
-  background: #1f2430;
+  aspect-ratio: var(--game-ratio-w, 16) / var(--game-ratio-h, 9);
+  overflow: hidden;
+  border-radius: var(--radius);
+  background: var(--color-game-panel);
+  box-shadow: var(--shadow);
 }
 
+/* The canvas fills the box exactly (no stretching: the box has the canvas's shape). The ring sits
+   on the box, because overflow: hidden would clip one drawn on the canvas. */
 .unity-canvas {
   display: block;
   width: 100%;
@@ -66,52 +498,200 @@ main {
   outline: none;
 }
 
-.unity-canvas:focus-visible {
-  outline: 2px solid #16a34a;
+.unity-game:has(.unity-canvas:focus-visible) {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 2px;
 }
 
 .unity-overlay {
   position: absolute;
   inset: 0;
-  display: grid;
-  place-items: center;
-  margin: 0;
-  color: #e6edf3;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-3);
+  padding: var(--space-4);
+  color: var(--color-game-text);
+  text-align: center;
 }
 
-.unity-error {
+.unity-overlay p {
+  margin: 0;
+}
+
+.unity-overlay-title {
+  font-size: var(--font-size-lg);
+  font-weight: var(--font-weight-bold);
+}
+
+/* On the fixed slate panel in both themes, so fixed panel-friendly colours. */
+.unity-progress {
+  width: min(16rem, 70%);
+  height: 0.5rem;
+  accent-color: #22c55e;
+}
+
+.unity-progress-value {
+  font-variant-numeric: tabular-nums;
+}
+
+.unity-error .unity-overlay-title {
   color: #f87171;
 }
 
+.timing-note {
+  margin: var(--space-3) 0 0;
+  color: var(--color-text-muted);
+  font-size: var(--font-size-sm);
+}
+
+.play-note {
+  padding: 1rem;
+  border: 1px dashed var(--color-border-strong);
+  border-radius: var(--radius);
+}
+
+.play-error {
+  color: var(--color-danger);
+}
+
+/* Result card */
 .session-result {
-  max-width: 960px;
-  margin-top: 1.5rem;
+  margin-top: var(--space-5);
+  padding: var(--space-4) var(--space-5) var(--space-5);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+  background: var(--color-surface);
+  box-shadow: var(--shadow);
+}
+
+.session-result h2 {
+  margin: 0 0 var(--space-3);
+  font-size: var(--font-size-lg);
+}
+
+.session-stats {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--space-3) var(--space-6);
+  margin: 0 0 var(--space-4);
+  font-variant-numeric: tabular-nums;
+}
+
+.session-stat dt {
+  color: var(--color-text-muted);
+  font-size: var(--font-size-sm);
+}
+
+.session-stat dd {
+  margin: 0;
+  font-size: 1.5rem;
+  font-weight: var(--font-weight-bold);
+  line-height: 1.2;
+}
+
+.session-stat-main dd {
+  font-size: 2.25rem;
+}
+
+.stat-unit {
+  margin-left: 0.1em;
+  color: var(--color-text-muted);
+  font-size: 0.55em;
+  font-weight: var(--font-weight-medium);
 }
 
 .session-note {
-  opacity: 0.7;
+  color: var(--color-text-muted);
   font-size: 0.9rem;
+}
+
+/* Outcome chips: the label carries the meaning; the dot and tint use the game's colours. */
+.outcome {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4em;
+  padding: 0.05em 0.6em;
+  border: 1px solid color-mix(in srgb, var(--outcome-color) 40%, transparent);
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, var(--outcome-color) 12%, transparent);
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-medium);
+  white-space: nowrap;
+}
+
+.outcome::before {
+  content: '';
+  width: 0.5em;
+  height: 0.5em;
+  border-radius: 50%;
+  background: var(--outcome-color);
+}
+
+.outcome-valid {
+  --outcome-color: var(--color-valid);
+}
+
+.outcome-false-start {
+  --outcome-color: var(--color-danger);
+}
+
+.outcome-timeout {
+  --outcome-color: var(--color-warning);
+}
+
+/* Save status: one box, its edge colour says how things stand; problems also use red text. */
+.save-status {
+  margin: var(--space-4) 0 0;
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--color-border);
+  border-left: 3px solid var(--save-accent, var(--color-border-strong));
+  border-radius: var(--radius);
+  background: var(--color-surface-muted);
+  color: var(--color-text);
+  font-size: var(--font-size-base);
+}
+
+.save-saved {
+  --save-accent: var(--color-valid);
+}
+
+.save-otherAccount {
+  --save-accent: var(--color-warning);
+}
+
+.save-failed,
+.save-rejected,
+.save-serverUnavailable {
+  --save-accent: var(--color-danger);
+
+  color: var(--color-danger);
+}
+
+.save-link {
+  margin-left: 0.25rem;
+}
+
+.play-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  margin-top: var(--space-4);
 }
 
 .play-again {
   margin-top: 1rem;
 }
 
-.play-error {
-  color: #dc2626;
+.play-actions .play-again {
+  margin-top: 0;
 }
 
-.auth-nav {
-  display: flex;
-  align-items: center;
-  gap: 0.75rem;
-  margin-left: auto;
-}
-
-.auth-email {
-  opacity: 0.8;
-}
-
+/* ==========================================================================
+   Auth pages
+   ========================================================================== */
 .auth-page {
   max-width: 24rem;
 }
@@ -126,25 +706,20 @@ main {
   gap: 0.25rem;
 }
 
-.field input {
-  font: inherit;
-  padding: 0.4rem 0.5rem;
-}
-
-.field input[aria-invalid='true'] {
-  outline: 2px solid #dc2626;
+.field label {
+  font-weight: var(--font-weight-medium);
 }
 
 .field-hint {
   margin: 0;
+  color: var(--color-text-muted);
   font-size: 0.85rem;
-  opacity: 0.7;
 }
 
 .field-error,
 .form-error {
   margin: 0;
-  color: #dc2626;
+  color: var(--color-danger);
   font-size: 0.9rem;
 }
 
@@ -152,41 +727,17 @@ main {
   margin-top: 1.25rem;
 }
 
-.play-note {
-  max-width: 960px;
-  padding: 1rem;
-  border: 1px dashed color-mix(in srgb, currentColor 30%, transparent);
+.notice {
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--color-border);
+  border-left: 3px solid var(--color-warning);
+  border-radius: var(--radius);
+  background: var(--color-surface);
 }
 
-.play-actions {
-  display: flex;
-  gap: 0.75rem;
-  margin-top: 1rem;
-}
-
-.play-actions .play-again {
-  margin-top: 0;
-}
-
-.save-saved {
-  color: #16a34a;
-  opacity: 1;
-}
-
-.save-failed,
-.save-rejected,
-.save-serverUnavailable {
-  color: #dc2626;
-  opacity: 1;
-}
-
-.save-link {
-  margin-left: 0.25rem;
-  font-size: 0.9rem;
-  color: inherit;
-  opacity: 0.85;
-}
-
+/* ==========================================================================
+   Shared status and data components
+   ========================================================================== */
 .visually-hidden {
   position: absolute;
   width: 1px;
@@ -197,37 +748,37 @@ main {
 }
 
 .status-message {
-  opacity: 0.85;
+  color: var(--color-text-muted);
 }
 
 .status-error p {
-  color: #dc2626;
+  color: var(--color-danger);
 }
 
-.button-link {
-  display: inline-block;
-  padding: 0.35rem 0.9rem;
-  border: 1px solid color-mix(in srgb, currentColor 35%, transparent);
-  border-radius: 4px;
-  color: inherit;
-  text-decoration: none;
+/* One card look for grouped content: the result, the trend, the history table, the detail. */
+.card {
+  padding: var(--space-4) var(--space-5);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+  background: var(--color-surface);
+  box-shadow: var(--shadow);
 }
 
-.button-link.primary {
-  background: #16a34a;
-  border-color: #16a34a;
-  color: #ffffff;
-  font-weight: 600;
+.card > h2:first-child {
+  margin: 0 0 var(--space-3);
+  font-size: var(--font-size-lg);
 }
 
-.button-link.disabled {
-  opacity: 0.4;
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
 }
 
+/* Tables */
 .data-table {
   border-collapse: collapse;
   width: 100%;
-  max-width: 48rem;
 }
 
 .data-table th,
@@ -236,7 +787,14 @@ main {
 .attempts-table td {
   text-align: left;
   padding: 0.35rem 0.75rem;
-  border-bottom: 1px solid color-mix(in srgb, currentColor 15%, transparent);
+  border-bottom: 1px solid var(--color-border);
+}
+
+.data-table th,
+.attempts-table th {
+  color: var(--color-text-muted);
+  font-size: var(--font-size-sm);
+  font-weight: 600;
 }
 
 .attempts-table {
@@ -245,69 +803,271 @@ main {
   max-width: 32rem;
 }
 
+/* History table: a card that scrolls sideways inside itself if it must, never the page. */
+.table-scroll {
+  overflow-x: auto;
+  padding: 0;
+}
+
+.history-table th,
+.history-table td {
+  padding: 0.6rem 1rem;
+  white-space: nowrap;
+}
+
+.history-table thead th {
+  background: var(--color-surface-muted);
+}
+
+.history-table tbody tr:last-child td {
+  border-bottom: none;
+}
+
+.history-table tbody tr:hover {
+  background: var(--color-surface-muted);
+}
+
+.data-table .num {
+  text-align: right;
+}
+
+.history-average {
+  font-weight: var(--font-weight-bold);
+}
+
+.date-short {
+  display: none;
+}
+
 .pagination {
   display: flex;
   align-items: center;
-  gap: 1rem;
-  margin-top: 1rem;
+  justify-content: space-between;
+  gap: var(--space-3);
+  margin-top: var(--space-4);
+}
+
+.pagination-range {
+  color: var(--color-text-muted);
+  font-size: var(--font-size-sm);
+  text-align: center;
+}
+
+/* Dashboard */
+.lead {
+  max-width: 40rem;
+  font-size: var(--font-size-lg);
+}
+
+.guest-account {
+  color: var(--color-text-muted);
+}
+
+.button-large {
+  min-height: 3rem;
+  padding-inline: var(--space-6);
+  font-size: var(--font-size-lg);
 }
 
 .stat-tiles {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(8rem, 1fr));
-  gap: 0.75rem;
-  max-width: 48rem;
-  margin: 0 0 1rem;
+  grid-template-columns: repeat(auto-fit, minmax(min(9rem, 100%), 1fr));
+  gap: var(--space-3);
+  margin: 0 0 var(--space-4);
 }
 
 .stat-tile {
-  padding: 0.75rem 1rem;
-  border: 1px solid color-mix(in srgb, currentColor 15%, transparent);
-  border-radius: 6px;
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+  background: var(--color-surface);
+  box-shadow: var(--shadow);
 }
 
 .stat-tile dt {
-  font-size: 0.85rem;
-  opacity: 0.7;
+  color: var(--color-text-muted);
+  font-size: var(--font-size-sm);
 }
 
 .stat-tile dd {
-  margin: 0.25rem 0 0;
+  margin: var(--space-1) 0 0;
   font-size: 1.4rem;
-  font-weight: 600;
+  font-weight: var(--font-weight-bold);
+  line-height: 1.2;
+}
+
+/* Reaction times are the hero figures. */
+.stat-tile-time dd {
+  font-size: var(--font-size-xl);
 }
 
 .outcome-counts {
-  opacity: 0.8;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin: 0 0 var(--space-5);
+  font-variant-numeric: tabular-nums;
 }
 
+.outcome-total {
+  color: var(--color-text-muted);
+  font-size: var(--font-size-sm);
+}
+
+.trend-card {
+  margin-bottom: var(--space-4);
+}
+
+/* Trend chart, drawn in real pixels (TrendChart measures its width). */
 .trend-chart {
-  max-width: 48rem;
   margin: 0;
 }
 
 .trend-chart-svg {
   display: block;
-  width: 100%;
-  height: auto;
+  overflow: visible;
+}
+
+.trend-guide {
+  stroke: var(--color-border);
+  stroke-dasharray: 4 4;
+  stroke-width: 1;
 }
 
 .trend-line {
-  stroke: #16a34a;
+  stroke: var(--color-accent);
   stroke-width: 2.5;
+  stroke-linejoin: round;
 }
 
 .trend-point {
-  fill: #16a34a;
+  fill: var(--color-accent);
 }
 
 .trend-label {
-  fill: currentColor;
+  fill: var(--color-text-muted);
   font-size: 12px;
-  opacity: 0.7;
 }
 
 .trend-caption {
-  font-size: 0.85rem;
-  opacity: 0.7;
+  margin-top: var(--space-2);
+  color: var(--color-text-muted);
+  font-size: var(--font-size-sm);
+}
+
+.trend-hint {
+  color: var(--color-text);
+  font-weight: var(--font-weight-medium);
+}
+
+/* Loading placeholders (N2): static blocks with the size of the content they stand in for. */
+.placeholder {
+  display: inline-block;
+  max-width: 100%;
+  height: 0.8em;
+  border-radius: 4px;
+  background: var(--color-surface-muted);
+  vertical-align: middle;
+}
+
+.placeholder-block {
+  display: block;
+  width: 100%;
+}
+
+.placeholder-chip {
+  width: 6em;
+  height: 1.45em;
+  border-radius: var(--radius-pill);
+}
+
+.placeholder-label {
+  font-size: var(--font-size-sm);
+  line-height: 1.5;
+}
+
+.stat-tile .placeholder-value {
+  margin-top: var(--space-1);
+  font-size: 1.4rem;
+  line-height: 1.2;
+}
+
+.stat-tile-time .placeholder-value {
+  font-size: var(--font-size-xl);
+}
+
+.session-stat .placeholder-value {
+  font-size: 1.5rem;
+  line-height: 1.2;
+}
+
+.session-stat-main .placeholder-value {
+  font-size: 2.25rem;
+}
+
+/* Session detail */
+.page-subtitle {
+  margin: -0.4em 0 var(--space-4);
+  color: var(--color-text-muted);
+}
+
+.back-link {
+  margin: 0 0 var(--space-2);
+}
+
+.session-card {
+  padding-bottom: var(--space-5);
+}
+
+.empty-state > h1:first-child {
+  margin-top: 0;
+}
+
+/* Narrow screens: tighter table cells, and the compact history table (D25): short dates, and the
+   false-start and timeout columns hidden (they stay on the detail page). After the base table
+   rules so these win at equal specificity. */
+@media (max-width: 640px) {
+  .data-table th,
+  .data-table td,
+  .attempts-table th,
+  .attempts-table td {
+    padding: 0.35rem var(--space-2);
+  }
+
+  .history-table th,
+  .history-table td {
+    padding: 0.55rem var(--space-2);
+  }
+
+  .history-table td {
+    font-size: 0.9375rem;
+  }
+
+  .history-table th:first-child,
+  .history-table td:first-child {
+    padding-left: var(--space-3);
+  }
+
+  .history-table th:nth-child(4),
+  .history-table td:nth-child(4) {
+    padding-right: var(--space-3);
+  }
+
+  .history-table .col-wide,
+  .date-long {
+    display: none;
+  }
+
+  .date-short {
+    display: inline;
+  }
+
+  .card {
+    padding: var(--space-3) var(--space-4);
+  }
+
+  .table-scroll {
+    padding: 0;
+  }
 }

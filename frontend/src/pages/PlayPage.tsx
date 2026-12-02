@@ -4,15 +4,17 @@ import { Link } from 'react-router'
 import { canRetryManually } from '../api/sessions'
 import type { FromState } from '../auth/redirect'
 import { playSession as defaultStore, type PlaySessionStore, type SaveStatus } from '../game/playSession'
-import { AttemptsTable, SessionSummaryLine } from '../components/AttemptsTable'
+import { AttemptsTable, SessionStats } from '../components/AttemptsTable'
 import { summarize, type SessionResult } from '../game/sessionResult'
 import { UnityGame } from '../game/UnityGame'
+import { usePageTitle } from '../shell/pageTitle'
 
 const ignoreEvent = () => {}
 const BACK_TO_PLAY: FromState = { from: '/play' }
 
 export function PlayPage({ store = defaultStore }: { store?: PlaySessionStore }) {
   const state = useSyncExternalStore(store.subscribe, store.getState)
+  usePageTitle('Play')
 
   // After a reload, a restored pending submission must be saved or discarded first: a fresh
   // Unity instance starts in Idle and would accept input (D22). Not mounting the game also means
@@ -30,6 +32,12 @@ export function PlayPage({ store = defaultStore }: { store?: PlaySessionStore })
       ) : (
         <UnityGame onEvent={ignoreEvent} />
       )}
+      {/* Architecture §5: the measurement's limits, shown to the player (D25). */}
+      <p className="timing-note">
+        Reaction times are measured with your browser&apos;s clock and include delays from your
+        display, device and input hardware. Use them to compare your own results on the same device,
+        for fun; they are not laboratory-grade measurements.
+      </p>
 
       {state.status === 'completed' && (
         <SessionResultView id={state.id} result={state.result} save={state.save} store={store} />
@@ -39,7 +47,7 @@ export function PlayPage({ store = defaultStore }: { store?: PlaySessionStore })
           <p role="alert" className="play-error">
             The game sent an invalid result ({state.error}). It was not used.
           </p>
-          <button type="button" className="play-again" onClick={() => store.playAgain()}>
+          <button type="button" className="play-again primary" onClick={() => store.playAgain()}>
             Play again
           </button>
         </>
@@ -61,9 +69,9 @@ function SessionResultView({
 }) {
   const summary = summarize(result)
   return (
-    <div className="session-result" data-testid="session-result">
-      <h2>Session result</h2>
-      <SessionSummaryLine
+    <section className="session-result" data-testid="session-result" aria-labelledby="session-result-heading">
+      <h2 id="session-result-heading">Session result</h2>
+      <SessionStats
         validCount={summary.validCount}
         attemptCount={result.attempts.length}
         bestMs={summary.bestMs}
@@ -75,12 +83,12 @@ function SessionResultView({
         {(save.kind === 'failed' ||
           save.kind === 'serverUnavailable' ||
           (save.kind === 'rejected' && canRetryManually(save.status))) && (
-          <button type="button" onClick={() => store.retry()}>
+          <button type="button" className="primary" onClick={() => store.retry()}>
             Retry
           </button>
         )}
         {save.kind === 'saved' && (
-          <button type="button" className="play-again" onClick={() => store.playAgain()}>
+          <button type="button" className="play-again primary" onClick={() => store.playAgain()}>
             Play again
           </button>
         )}
@@ -90,7 +98,7 @@ function SessionResultView({
           </button>
         )}
       </div>
-    </div>
+    </section>
   )
 }
 

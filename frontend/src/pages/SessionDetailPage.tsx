@@ -2,9 +2,11 @@ import { Link, useLocation, useParams } from 'react-router'
 
 import { getSession } from '../api/sessions'
 import { useApiResource } from '../api/useApiResource'
-import { AttemptsTable, SessionSummaryLine } from '../components/AttemptsTable'
+import { AttemptsTable, SessionStats } from '../components/AttemptsTable'
+import { SessionPlaceholder } from '../components/Placeholders'
 import { LoadError, Loading } from '../components/StatusMessages'
 import { formatDateTime } from '../format'
+import { usePageTitle } from '../shell/pageTitle'
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
@@ -26,23 +28,34 @@ export function SessionDetailPage() {
   )
 
   const notFound = !validId || (state.status === 'error' && state.httpStatus === 404)
+  usePageTitle(notFound ? 'Session not found' : 'Session')
 
   return (
     <section className="session-detail">
-      <p>
+      <p className="back-link">
         <Link to={back}>← Back to history</Link>
       </p>
       {notFound ? (
-        <>
+        <div className="card empty-state">
           <h1>Session not found</h1>
-          <p className="status-message">
-            This session does not exist or is not yours. <Link to="/history">Go to your history</Link>
+          <p>This session doesn&apos;t exist, or it belongs to another account.</p>
+          <p className="actions">
+            <Link className="button-link primary" to="/history">
+              Go to your history
+            </Link>
+            <Link className="button-link" to="/play">
+              Play a game
+            </Link>
           </p>
-        </>
+        </div>
       ) : state.status === 'loading' ? (
         <>
           <h1>Session</h1>
-          <Loading />
+          <p className="page-subtitle" aria-hidden="true">
+            <span className="placeholder" style={{ width: '11em' }} />
+          </p>
+          <Loading hidden />
+          <SessionPlaceholder />
         </>
       ) : state.status === 'error' ? (
         <>
@@ -51,14 +64,20 @@ export function SessionDetailPage() {
         </>
       ) : (
         <>
-          <h1>Session of {formatDateTime(state.data.createdAt)}</h1>
-          <SessionSummaryLine
-            validCount={state.data.validCount}
-            attemptCount={state.data.attempts.length}
-            bestMs={state.data.bestMs}
-            averageMs={state.data.averageMs}
-          />
-          <AttemptsTable attempts={state.data.attempts} />
+          {/* The date is a subtitle, so the heading keeps the loading placeholder's height. */}
+          <h1>Session</h1>
+          <p className="page-subtitle">
+            <time dateTime={state.data.createdAt}>{formatDateTime(state.data.createdAt)}</time>
+          </p>
+          <div className="card session-card">
+            <SessionStats
+              validCount={state.data.validCount}
+              attemptCount={state.data.attempts.length}
+              bestMs={state.data.bestMs}
+              averageMs={state.data.averageMs}
+            />
+            <AttemptsTable attempts={state.data.attempts} />
+          </div>
         </>
       )}
     </section>

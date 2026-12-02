@@ -1,8 +1,9 @@
 // Shared loading and error messages for the pages that load data (M5).
 
-export function Loading({ children = 'Loading…' }: { children?: string }) {
+/** `hidden`: announced but not shown, when a placeholder already shows that content is coming. */
+export function Loading({ children = 'Loading…', hidden = false }: { children?: string; hidden?: boolean }) {
   return (
-    <p role="status" className="status-message">
+    <p role="status" className={hidden ? 'visually-hidden' : 'status-message'}>
       {children}
     </p>
   )

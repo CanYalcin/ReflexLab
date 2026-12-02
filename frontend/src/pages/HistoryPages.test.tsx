@@ -110,7 +110,21 @@ describe('history page', () => {
     stubApi({ [list(0)]: pending })
     renderAt('/history')
 
-    expect(await screen.findByRole('status')).toHaveTextContent('Loading…')
+    const status = await screen.findByRole('status')
+    expect(status).toHaveTextContent('Loading…')
+    expect(status).toHaveClass('visually-hidden') // announced; the placeholder shows it visually
+  })
+
+  it('reserves the table while loading, hidden from assistive technology (N2)', async () => {
+    await setAuth('authenticated')
+    stubApi({ [list(0)]: pending })
+    const { container } = renderAt('/history')
+
+    await screen.findByRole('status')
+    const placeholder = container.querySelector('.table-scroll[aria-hidden="true"]')!
+    expect(placeholder.querySelectorAll('tbody tr')).toHaveLength(5)
+    expect(placeholder.querySelectorAll('.placeholder').length).toBeGreaterThan(0)
+    expect(screen.queryByRole('table')).not.toBeInTheDocument() // not exposed until real data
   })
 
   it('lists sessions with links to their details', async () => {
@@ -194,7 +208,21 @@ describe('history page', () => {
     renderAt('/history')
 
     expect(await screen.findByRole('heading', { name: 'Log in' })).toBeInTheDocument()
-    expect(authStore.getState()).toEqual({ status: 'anonymous' })
+    expect(authStore.getState()).toEqual({ status: 'anonymous', reason: 'expired' })
+    expect(screen.getByRole('status')).toHaveTextContent('Your session has expired. Log in again to continue.')
+  })
+
+  it.each([
+    ['a 5xx', () => json(503, { detail: 'x' })],
+    ['a network error', () => Promise.reject(new TypeError('Failed to fetch'))],
+  ])('stays logged in after %s and offers a retry', async (_label, answer) => {
+    await setAuth('authenticated')
+    stubApi({ [list(0)]: answer })
+    renderAt('/history')
+
+    expect(await screen.findByRole('button', { name: 'Retry' })).toBeInTheDocument()
+    expect(authStore.getState()).toEqual({ status: 'authenticated', user: ADA })
+    expect(screen.queryByText(/session has expired/)).not.toBeInTheDocument()
   })
 
   it('returns to the same history page from a session', async () => {
@@ -210,15 +238,51 @@ describe('history page', () => {
   })
 })
 
+describe('history table on narrow screens (D25)', () => {
+  it('renders a long and a short date and marks the columns that narrow screens hide', async () => {
+    await setAuth('authenticated')
+    stubApi({ [list(0)]: () => json(200, page([summary(1)], 1)) })
+    renderAt('/history')
+
+    const row = (await screen.findAllByRole('row'))[1]
+    const time = row.querySelector('time')!
+    expect(time).toHaveAttribute('dateTime', summary(1).createdAt)
+    expect(time.querySelector('.date-long')?.textContent).toMatch(/2026/)
+    expect(time.querySelector('.date-short')?.textContent).not.toMatch(/2026/) // compact: no year
+
+    const hidden = Array.from(document.querySelectorAll('.history-table .col-wide')).map((cell) => cell.textContent)
+    expect(hidden).toEqual(['Too early', 'Too slow', '1', '1'])
+    const header = screen.getAllByRole('columnheader').map((cell) => cell.textContent)
+    expect(header).toEqual(['Played', 'Valid', 'Best', 'Average', 'Too early', 'Too slow']) // a real table
+  })
+
+  it('scrolls inside a labelled, focusable region and keeps the pagination names', async () => {
+    await setAuth('authenticated')
+    const items = Array.from({ length: 20 }, (_, i) => summary(40 - i))
+    stubApi({ [list(20)]: () => json(200, page(items, 41, 20)) })
+    renderAt('/history?page=2')
+
+    const region = await screen.findByRole('region', { name: 'Saved sessions' })
+    expect(region).toHaveAttribute('tabindex', '0')
+    expect(region).toContainElement(screen.getByRole('table'))
+    expect(screen.getByRole('link', { name: 'Previous' })).toHaveAttribute('href', '/history?page=1')
+    expect(screen.getByRole('link', { name: 'Next' })).toHaveAttribute('href', '/history?page=3')
+  })
+})
+
 describe('session detail page', () => {
   it('shows the summary and the attempts', async () => {
     await setAuth('authenticated')
     stubApi({ [`GET /api/sessions/${ID}`]: () => json(200, detail) })
     renderAt(`/history/${ID}`)
 
-    expect(await screen.findByText('Average 244.3 ms · Best 228 ms · 3/5 valid')).toBeInTheDocument()
+    const figure = async (term: string) => (await screen.findByText(term, { selector: 'dt' })).nextElementSibling
+    expect(await figure('Average')).toHaveTextContent('244.3 ms')
+    expect(await figure('Best')).toHaveTextContent('228 ms')
+    expect(await figure('Valid')).toHaveTextContent('3/5')
     expect(screen.getAllByRole('row')).toHaveLength(6)
-    expect(screen.getByText('Too early')).toBeInTheDocument()
+    expect(screen.getByText('Too early')).toHaveClass('outcome', 'outcome-false-start') // the Play page's chips
+    expect(screen.getByText('Too slow')).toHaveClass('outcome', 'outcome-timeout')
     expect(screen.getByRole('link', { name: '← Back to history' })).toHaveAttribute('href', '/history')
   })
 
@@ -228,6 +292,9 @@ describe('session detail page', () => {
     renderAt(`/history/${ID}`)
 
     expect(await screen.findByRole('heading', { name: 'Session not found' })).toBeInTheDocument()
+    expect(screen.getByText(/belongs to another account/)).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Go to your history' })).toHaveAttribute('href', '/history')
+    expect(screen.getByRole('link', { name: 'Play a game' })).toHaveAttribute('href', '/play')
   })
 
   it('shows "Session not found" for an id that is not a UUID, without a request', async () => {
@@ -237,6 +304,24 @@ describe('session detail page', () => {
 
     expect(await screen.findByRole('heading', { name: 'Session not found' })).toBeInTheDocument()
     expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it('reserves the figures and five attempt rows while loading, then keeps the heading', async () => {
+    await setAuth('authenticated')
+    let answer: (response: Response) => void = () => {}
+    stubApi({ [`GET /api/sessions/${ID}`]: () => new Promise<Response>((resolve) => (answer = resolve)) })
+    const { container } = renderAt(`/history/${ID}`)
+
+    expect(await screen.findByRole('status')).toHaveTextContent('Loading…')
+    const placeholder = container.querySelector('.session-card[aria-hidden="true"]')!
+    expect(placeholder.querySelectorAll('tbody tr')).toHaveLength(5)
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(/^Session$/)
+
+    answer(json(200, detail))
+    expect(await screen.findByText('241 ms')).toBeInTheDocument()
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(/^Session$/) // same heading, no jump
+    expect(container.querySelector(`time[datetime="${detail.createdAt}"]`)).toBeInTheDocument()
+    expect(container.querySelector('[aria-hidden="true"].session-card')).toBeNull()
   })
 
   it('shows an error with a retry for other failures', async () => {
