@@ -4,9 +4,9 @@ Minimal browser-based reaction time test. A Unity WebGL game is embedded in a Re
 
 Read before working on a feature:
 
-- [docs/architecture.md](docs/architecture.md): decisions (decision log D1–D25), component boundaries, Unity lifecycle, game rules and timing, security model, data model.
+- [docs/architecture.md](docs/architecture.md): decisions (decision log D1–D26), component boundaries, Unity lifecycle, game rules and timing, security model, data model.
 - [docs/api-contract.md](docs/api-contract.md): REST endpoints and the Unity ↔ React bridge contract (SessionResult v1).
-- [docs/development-plan.md](docs/development-plan.md): milestones, scope, current status, and the agreed design and delivery of each milestone (M4–M6).
+- [docs/development-plan.md](docs/development-plan.md): milestones, scope, current status, the agreed design and delivery of each milestone (M4–M6), and the staged M7 deployment plan.
 
 ## Project status
 
@@ -18,8 +18,8 @@ Read before working on a feature:
 | M3 Reaction game (Unity + minimal React result view) | ✅ Merged (PR #3) |
 | M4 Sessions end to end | ✅ Merged (PR #5 design, PR #6 code) |
 | M5 Statistics and history | ✅ Merged (PR #7 design, PR #8 code) |
-| **M6 Visual polish, UX and error handling** | **Implemented on `m6/polish-and-error-handling` (design merged in PR #9); awaiting review** ([plan](docs/development-plan.md#m6-visual-polish-ux-and-error-handling-day-9)) |
-| M7 Deployment | Planned (blocked on the cost decision) |
+| M6 Visual polish, UX and error handling | ✅ Merged (PR #9 design, PR #10 code) |
+| **M7 Deployment** | **Stage 1 of 7 (architecture and documentation, D26) on `m7/deployment-architecture`; nothing deployed or created yet** ([plan](docs/development-plan.md#m7-deployment-day-10)) |
 
 ## Essentials (details in the linked docs)
 
@@ -48,6 +48,11 @@ Read before working on a feature:
   - An error boundary with a generic fallback (`src/shell/`); Unity's real download progress and a load-failure Retry; a timing disclaimer on the play page; static loading placeholders that reserve the content's space.
   - An `expired` reason on `anonymous` after a `401` to a request made while logged in, explained on the login page. Never after logout or a startup `401`; network errors and `5xx` never log out.
   - Unity, the bridge, D19, D22, D23 (apart from that reason) and D24 are unchanged. The portfolio README links its screenshots from `docs/screenshots/` ([plan](docs/development-plan.md#m6-visual-polish-ux-and-error-handling-day-9)).
+- **M7 deployment architecture (D26, accepted; implementation not started):**
+  - One public origin, `https://reflexlab.canyalcin.work`: Cloudflare Pages serves React and the Unity production build; a Pages Function proxies only `/api/*` to FastAPI on Render Free (existing Dockerfile, Frankfurt); Neon Free PostgreSQL (Frankfurt, direct endpoint, TLS). The cookie, SameSite, Path, Secure and Origin model stays as it is; no `api.` subdomain, no CORS.
+  - Unity production builds are made locally, published as GitHub Release assets and pinned in the repository (tag, SHA-256); a GitHub Actions workflow verifies them and deploys with Wrangler. Unity binaries are never committed.
+  - Planned, not implemented: `/api/health/live`, Render `$PORT` handling, an Argon2 concurrency limit, a proxy secret header, login/registration rate limiting, the production CSP. Migrations: `alembic upgrade head` before start (proposed), backward-compatible only, a Neon snapshot first.
+  - Production starts with an empty database; local data and Docker volumes are never migrated or touched. Free-tier limits (snapshot of 2026-12-02) and open items: [architecture §11](docs/architecture.md#11-deployment-d26-accepted-2026-12-02-implementation-in-m7).
 
 ## Technology stack (exact versions in the lockfiles)
 
@@ -56,7 +61,7 @@ Read before working on a feature:
 | Unity | 6.3 LTS `6000.3.11f1`, Built-in RP, Input System 1.19, uGUI/TextMeshPro 2.0, Test Framework 1.6, WebGL target |
 | Frontend | React 19.3, react-router 8.5, Vite 8.4, TypeScript 7.0 (native compiler), Vitest 5.1, Testing Library, oxlint 1.96; Node 24 |
 | Backend | Python 3.13 (uv 0.11.2), FastAPI 0.165 / Starlette 1.10, Pydantic 2.14, SQLAlchemy 2.1 (sync) + psycopg 3.3, Alembic 1.20, PyJWT 2.15, pwdlib 0.4 (Argon2), pytest 9.2, ruff 0.17 |
-| Data and infra | PostgreSQL 17 (Docker Compose locally), GitHub Actions CI on `ubuntu-latest`; deployment target EC2 + Compose + Caddy + RDS (deferred, M7) |
+| Data and infra | PostgreSQL 17 (Docker Compose locally), GitHub Actions CI on `ubuntu-latest`; planned deployment (D26, M7): Cloudflare Pages + Pages Functions, Render Free, Neon Free |
 
 ## Repository layout
 
@@ -70,7 +75,7 @@ frontend/         React + TypeScript + Vite; src/game/ holds the Unity host, loa
                   Unity build is served from public/unity/Build/ (git-ignored)
 ReflexLabUnity/   Unity project: Assets/_Project/{Scripts/Core, Scripts/Runtime, Scripts/Tests/EditMode,
                   Scenes/Game.unity, Plugins/WebGL}; Assets/TextMesh Pro/ (vendor resources)
-infrastructure/   Local Postgres init script; later the production compose file and Caddyfile
+infrastructure/   Local Postgres init script
 docs/             Architecture, API contract, development plan; screenshots/ for the README
 README.md                  Portfolio introduction: features, stack, architecture diagram, local setup
 .github/workflows/ci.yml   Backend (ruff, pytest) and frontend (oxlint, tsc, vitest, build) jobs
@@ -175,12 +180,13 @@ CI (`.github/workflows/ci.yml`) runs the backend and frontend suites on every pu
 
 ## Hard constraints
 
-- **Zero cost.** Never purchase anything or create billable cloud resources. Any AWS or other external resource requires the user's explicit approval first. Deployment work is deferred until the app works fully locally.
-  - If a free service's pricing or usage policy changes (for example GHCR, the preferred container registry, see D16 in the architecture doc), stop and ask.
-  - Never switch automatically to ECR or any other potentially paid alternative.
+- **Zero cost.** Never purchase anything or create billable cloud resources. Any provider account, service, DNS record or other external resource (Cloudflare, Render, Neon, AWS or any other) requires the user's explicit approval first.
+  - No payment method on any provider and no plan upgrade without approval (D26).
+  - If a free service's pricing or usage policy changes (Cloudflare Pages, Render, Neon, GitHub Releases or Actions), or a deployment would incur a cost, stop and ask.
+  - Never switch automatically to a potentially paid alternative. (D16's GHCR rule is superseded by D26, but this principle stays.)
 - **Unity packages.** Do not add, remove or modify packages without explicit approval and a dependency audit. Keep `com.unity.ai.assistant` (MCP), `com.unity.pipeline` (CLI) and the whole `com.unity.feature.2d` bundle (D21). Inventory: [architecture.md §3](docs/architecture.md#3-unity-game-reflexlabunity).
-- **Unity WebGL settings.** Do not change compression settings. Use Development Builds for integration work until production compression is decided.
-- **Never commit** Unity `Library/`, `Temp/`, `Obj/`, `Logs/` or `UserSettings/`. The WebGL `Build/` output stays git-ignored until the user approves committing a production build.
+- **Unity WebGL settings.** Do not change compression, decompression fallback, file-name hashing, splash screen or other Player/Project Settings without approval. Development Builds for local integration work; production builds (Brotli, saved settings) only for deployment (D26).
+- **Never commit** Unity `Library/`, `Temp/`, `Obj/`, `Logs/` or `UserSettings/`. The WebGL `Build/` output (development and production) stays git-ignored; production builds are distributed as GitHub Release assets (D26).
 - **Unity is a pure game client.** It never handles auth, tokens, URLs, API calls or persistence. It emits results to React through the bridge.
 - No microservices, Kubernetes, NoSQL, external graphics, 3D models or paid assets. Unity visuals are 2D shapes and text only.
 

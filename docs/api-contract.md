@@ -13,7 +13,7 @@ Changes to either must update this document in the same change.
 
 | Aspect | Rule |
 |---|---|
-| Base path | `/api`, same origin as the frontend |
+| Base path | `/api`, same origin as the frontend. In production (D26, planned) the browser calls `https://reflexlab.canyalcin.work/api/...`, and a Cloudflare Pages Function forwards it to the API; the API's own Render address is not used by browsers |
 | Format | JSON, `Content-Type: application/json`. Field names are **camelCase** |
 | Timestamps | ISO 8601 UTC, e.g. `"2026-12-01T12:34:56.789Z"` |
 | IDs | UUID strings |
@@ -108,6 +108,20 @@ This is not a pure liveness probe: a database outage makes it fail even though t
 |---|---|
 | 200 | `{ "status": "ok", "database": "ok" }` |
 | 503 | `{ "status": "degraded", "database": "unreachable" }` |
+
+Use it for manual readiness checks and deployment smoke tests. In production (D26) it must **not** be polled continuously: every call wakes the Neon database, and a database kept awake around the clock exhausts Neon's free compute quota (architecture §11).
+
+### `GET /api/health/live` (planned, M7; not implemented yet)
+
+**Planned deployment requirement (D26).** Public. A **liveness check**: it reports that the API process is serving requests and does **not** touch the database, so it can be polled without waking Neon.
+
+| Status | Body (proposed) |
+|---|---|
+| 200 | `{ "status": "ok" }` |
+
+- **Intended callers:** Render's health check and any uptime monitor. `/api/health` stays the readiness check that includes the database.
+- **Proxy secret:** it is planned to be exempt from the planned proxy secret check, because Render's health check reaches the service directly rather than through the Pages Function.
+- The exact path and body are confirmed when the endpoint is implemented; until then, this section describes a requirement, not existing behaviour.
 
 ### `POST /api/auth/register`
 
@@ -253,6 +267,7 @@ Requires auth. Aggregates over all of the caller's sessions, and only theirs, co
 | Method | Path | Auth | Origin check | Implemented |
 |---|---|---|---|---|
 | GET | `/api/health` | — | — | ✅ M1 |
+| GET | `/api/health/live` | — | — | Planned (M7, D26) |
 | POST | `/api/auth/register` | — | ✓ | ✅ M2 |
 | POST | `/api/auth/login` | — | ✓ | ✅ M2 |
 | POST | `/api/auth/logout` | — | ✓ | ✅ M2 |

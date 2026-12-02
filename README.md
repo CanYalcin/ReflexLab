@@ -33,6 +33,7 @@ It's a portfolio project: a deliberately small product, built end to end the way
 | Frontend | React 19, React Router, TypeScript, Vite, Vitest + Testing Library, oxlint. Plain CSS with design tokens; no UI, chart or data-fetching libraries |
 | Backend | Python 3.13, FastAPI, Pydantic, SQLAlchemy 2 (sync) + psycopg 3, Alembic, PyJWT, Argon2 (pwdlib), pytest, ruff |
 | Data and tooling | PostgreSQL 17, Docker Compose, GitHub Actions, uv |
+| Planned hosting (not live yet) | Cloudflare Pages and Pages Functions, Render (FastAPI), Neon (PostgreSQL) |
 
 ## Architecture
 
@@ -49,7 +50,7 @@ flowchart LR
 ```
 
 - **Unity is a pure game client.** It measures reactions and emits a versioned result; it knows nothing about accounts, URLs or the API. React validates the result and saves it.
-- **One origin.** The frontend, the API (`/api`) and the game are served together (a Vite proxy in development), so there is no CORS. Authentication is an HttpOnly, SameSite=Strict cookie with an Origin check on every write.
+- **One origin.** The frontend, the API (`/api`) and the game are served together (a Vite proxy in development; in the planned deployment, a Cloudflare Pages Function), so there is no CORS. Authentication is an HttpOnly, SameSite=Strict cookie with an Origin check on every write.
 - **One persistent game instance per page load.** Unity is created on the first visit to the play page and then paused and resumed, never recreated, because its `Quit()` leaks WebAssembly memory.
 - **Safe saving.** Each result gets a client-generated UUID, so retries are idempotent. Statistics are computed in SQL at read time, never stored.
 
@@ -103,4 +104,6 @@ infrastructure/   Local Postgres init script
 
 ## Status
 
-Milestones M0–M6 are complete: foundations, the Unity integration, authentication, the game, saving sessions, history and statistics, and the visual and UX polish. Deployment (M7: EC2, Docker Compose, Caddy and RDS) is planned and waits on a cost decision.
+Milestones M0–M6 are complete: foundations, the Unity integration, authentication, the game, saving sessions, history and statistics, and the visual and UX polish. **The application runs locally** as described above.
+
+**Public deployment (M7) is in preparation and not online yet.** The planned setup keeps the single origin: Cloudflare Pages serves the React app and the Unity production build, a Pages Function forwards `/api` to the FastAPI service on Render, and PostgreSQL runs on Neon, all on free plans ([decision D26](docs/architecture.md#11-deployment-d26-accepted-2026-12-02-implementation-in-m7)).

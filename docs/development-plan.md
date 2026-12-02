@@ -14,8 +14,8 @@
 | M3 Unity game | 4–5 | ✅ Done (`174b347`; manual gameplay review passed; merged into `main` in PR #3 as merge commit `f39cb91`) |
 | M4 Sessions end to end | 6–7 | ✅ Done (design `320bf68`, merged in PR #5; code `8fd05eb`, merged into `main` in PR #6 as merge commit `5b3fb76`; manual acceptance tests passed) |
 | M5 Statistics and history | 8 | ✅ Done (design `dcc234b`, merged in PR #7; code `4b4caaa`, merged into `main` in PR #8 as merge commit `ff275a3`) |
-| M6 Visual polish, UX and error handling | 9 | 🔍 Implemented on `m6/polish-and-error-handling` (design `e01ffe0`, merged in PR #9); awaiting review ([plan](#m6-visual-polish-ux-and-error-handling-day-9)) |
-| M7 Deployment | 10+ | Blocked on the cost decision |
+| M6 Visual polish, UX and error handling | 9 | ✅ Done (design `e01ffe0`, merged in PR #9; code `f10bc85`, merged into `main` in PR #10 as merge commit `9029770`) |
+| M7 Deployment | 10+ | 📝 Stage 1 of 7 (architecture and documentation, D26) in progress on `m7/deployment-architecture` ([plan](#m7-deployment-day-10)) |
 
 Every milestone ends with:
 
@@ -447,7 +447,7 @@ Recorded as D24 in [architecture §12](architecture.md#12-decision-log). The API
 
 ## M6: Visual polish, UX and error handling (Day 9)
 
-**Status:** design agreed with the user and merged (`e01ffe0`, PR #9, 2026-12-02); implemented on branch `m6/polish-and-error-handling` in reviewed steps (E1–E4, then N2, N3, README and docs), awaiting the final review. See **Delivered (M6)** at the end of this section.
+**Status:** ✅ done. Design `e01ffe0` (merged in PR #9) and implementation `f10bc85` (merged in PR #10 as merge commit `9029770`, 2026-12-02), built in reviewed steps (E1–E4, then N2, N3, README and docs). See **Delivered (M6)** at the end of this section.
 
 **Goal:** the app looks like one coherent product, works at phone, tablet and desktop widths in both themes, is usable by keyboard, and recovers from every error with a clear message and a way forward. This is a polish pass on the M0–M5 app, not a redesign: routes, data, auth and the play flow stay as they are.
 
@@ -724,32 +724,90 @@ Built in reviewed steps on `m6/polish-and-error-handling`: E1 (tokens, base styl
 
 **🎯 Milestone: a polished, robust MVP.** The app works at phone, tablet and desktop widths in both themes, is usable by keyboard, recovers from every error with a clear next step, and has a README that introduces it.
 
-## M7: Deployment (Day 10+). Blocked until the cost decision
+## M7: Deployment (Day 10+)
 
-**Prerequisites, all needing your decision**
+**Status:** stage 1 (architecture and documentation) is the current task, on branch `m7/deployment-architecture`. Stages 2–7 have not started. No provider account, service, DNS record or secret exists yet.
 
-- AWS account eligibility: Free plan credits or legacy free tier.
-- Acceptable monthly cost: RDS or Postgres in a container.
-- DNS record for the subdomain.
-- Approval to commit the production Unity build.
+**Goal:** ReflexLab runs publicly at `https://reflexlab.canyalcin.work` at no cost, with the same single-origin security model as locally, a production Unity build, an empty production database, and repeatable deployments.
 
-**Work**
+### Agreed decisions
 
-- Production compose file, Caddyfile (TLS, static files, `/api` proxy, WebGL compression headers).
-- Choose the production compression format.
-- Image builds to GHCR. Deploy workflow using GitHub OIDC and SSM.
-- Migrations as a one-off step. Smoke test.
-- AWS Budgets alert at $1, created **before** any other resource.
+Recorded as D26 in [architecture §12](architecture.md#12-decision-log); the details, the free-tier snapshot of 2026-12-02 and the open implementation items are in [architecture §11](architecture.md#11-deployment-d26-accepted-2026-12-02-implementation-in-m7). D26 supersedes the earlier AWS plan (D14, D16): no EC2, Caddy, RDS or GHCR.
+
+| Component | Choice |
+|---|---|
+| Frontend and static files (React, Unity WebGL) | Cloudflare Pages |
+| `/api/*` reverse proxy | Cloudflare Pages Function |
+| Backend | Render Free web service, existing Dockerfile, Frankfurt |
+| Database | Neon Free PostgreSQL 17, Frankfurt, direct endpoint with TLS |
+| Unity build distribution | GitHub Releases, pinned in the repository by tag and SHA-256 |
+| Deployment automation | GitHub Actions + Wrangler (Direct Upload), after CI passes |
+| Public URL | `https://reflexlab.canyalcin.work` (one new CNAME at the existing DNS provider) |
+
+**Preflight results (2026-12-02):** a local production build of the unchanged Unity project produced 8.82 MiB of game files; the largest is 6.55 MiB, under Pages' 25 MiB per-file limit. Brotli is required (the uncompressed `.wasm` is 36.67 MiB), and on a temporary local test server the build only started when served with `Content-Encoding: br`. Delivery of these headers through Cloudflare Pages has not been tested yet (stage 6).
+
+### Stages
+
+Each stage ends with a review gate; nothing is committed, pushed or created at a provider without the user's approval.
+
+1. **Architecture and documentation** (current). D26 in the architecture document, D14 and D16 marked superseded, the planned liveness endpoint in the contract, this staged plan, `CLAUDE.md` and the README brought up to date. Documentation only.
+2. **Backend production preparation:**
+   - start command with Render's `$PORT`, proxy headers, and `alembic upgrade head` before the server starts;
+   - `GET /api/health/live` without database access;
+   - Argon2 concurrency limit (parameters unchanged unless approved);
+   - proxy secret validation and rate limiting for login and registration;
+   - a connect timeout for Neon; decide whether `/api/docs` is hidden in production;
+   - tests.
+3. **Frontend and Pages Function preparation:**
+   - the `/api/*` Pages Function (fixed upstream, header allowlist, every `Set-Cookie` preserved, no caching, generic `502`), with tests;
+   - `_routes.json` limited to `/api/*`;
+   - `_headers`: Unity `Content-Encoding` and `Content-Type`, cache rules, security headers and a Content Security Policy tested with Unity;
+   - Unity file names with `.br` in the loader, configurable by environment;
+   - a clearer "waking up" message for API cold starts.
+4. **Unity build distribution and deployment automation:**
+   - release packaging of the production build and the pin file (tag, SHA-256);
+   - a checksum and per-file size check;
+   - a deploy workflow that runs after CI on `main`: build the frontend, download and verify the pinned Unity build, assemble, deploy with Wrangler (a new dev dependency, to be approved).
+5. **Provider setup** (by the user, guided; requires approval):
+   - Neon project in Frankfurt; Render web service in Frankfurt with the production environment variables;
+   - Cloudflare Pages project (Direct Upload) and a scoped API token as a GitHub secret;
+   - the first GitHub Release of the Unity build;
+   - no payment method on any provider.
+6. **Preview deployment and validation** on `*.pages.dev`:
+   - Unity headers and loading (decide between `_headers` and the Function fallback);
+   - Content Security Policy;
+   - register, play and save, logout, session expiry, history, account isolation;
+   - cold-start behaviour; Argon2 timings and memory on Render;
+   - a first backup and restore test.
+7. **Custom domain and production launch:**
+   - identify the DNS provider of `canyalcin.work`;
+   - add the custom domain in Pages, then the single CNAME, leaving every existing record untouched;
+   - set the final `ALLOWED_ORIGINS`; smoke test;
+   - privacy notice; baseline backup; final documentation.
+
+### Explicitly open (not implemented, not decided)
+
+- Whether Cloudflare Pages applies `Content-Encoding: br` and the MIME types from `_headers`: to be tested on the preview deployment (stage 6); otherwise the Pages Function fallback. Brotli itself is decided.
+- The exact release packaging and pin-file format.
+- The Render `$PORT` handling, the liveness endpoint, the Argon2 limit and the Render measurements.
+- Proxy secret generation and validation; login and registration rate limiting.
+- The production Content Security Policy.
+- Whether `/api/docs` is hidden in production.
+- Backup automation and restore testing.
+- The privacy notice and any applicable legal requirements.
+- The DNS provider and the CNAME configuration.
+
+**Data and cost rules (D26):** production starts with an empty database; local data is not migrated and the local Docker volume is never touched; no paid resource, payment method or automatic upgrade without approval.
 
 ## Backlog (explicitly out of the MVP)
 
 - Token revocation (`token_version`)
-- Login rate limiting
+- ~~Login rate limiting~~ Superseded for the MVP by D26: login and registration rate limiting is now a launch requirement, planned in M7 stage 2. Kept here so the history stays visible; more advanced protection is not planned
 - Password reset
 - Leaderboards
 - Configurable attempt count
 - GameCI Unity builds
-- CloudFront / S3 hosting
+- CloudFront / S3 hosting (an alternative to the superseded D14; not pursued under D26)
 - Account deletion UI
 - Highlighting the best session in the history and the trend chart (N4, deferred from M6)
 - Unity-side visual polish (larger portrait text, palette alignment with the web UI): needs approval, a rebuild and a check of the WebGL settings policy
