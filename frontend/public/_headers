@@ -5,8 +5,6 @@
 # Rules apply in file order, every matching rule adds its headers, and a header set twice is joined
 # with ", ", so Cache-Control is never set in /* (it is set per file type).
 # Verified at every `vite build` by deploy/workerConfig.ts, and by deploy/workerConfig.test.ts.
-# Delivery by Cloudflare (above all Content-Encoding: br) must still be checked on the preview
-# Worker before launch (docs/architecture.md, section 11).
 
 # Security headers for every static response (identical to edge/staticHeaders.ts).
 # - HSTS without includeSubDomains or preload: other subdomains of the portfolio domain are unaffected.
@@ -28,8 +26,13 @@
   Cache-Control: public, max-age=31536000, immutable
 
 # Unity production build (Brotli, VITE_UNITY_BUILD=production). The names are not content-hashed,
-# so browsers revalidate (ETag) instead of caching forever. no-transform keeps Cloudflare from
-# re-encoding the pre-compressed bodies. The loader is plain JavaScript: no Content-Encoding.
+# so browsers revalidate (ETag) instead of caching forever. The loader is plain JavaScript: no
+# Content-Encoding.
+# The three .br files are never served from these rules alone: Workers Static Assets takes
+# Content-Encoding: br as an instruction to compress the body, so the browser got Brotli inside
+# Brotli, and no-transform does not prevent that runtime-level encoding. wrangler.jsonc runs the
+# Worker first for exactly these three paths, and edge/worker.ts sends the stored bytes with
+# encodeBody: "manual" and the same headers (edge/staticHeaders.ts, checked against these rules).
 /unity/Build/ReflexLab.loader.js
   Cache-Control: public, max-age=0, must-revalidate
 
