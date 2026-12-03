@@ -738,6 +738,7 @@ Recorded as D26 and D27 in [architecture §12](architecture.md#12-decision-log);
 |---|---|
 | Frontend and static files (React, Unity WebGL) | Cloudflare Workers Static Assets (D27) |
 | `/api` and `/api/*` reverse proxy | The Cloudflare Worker `reflextest` (`run_worker_first`, D27) |
+| The three pre-compressed Unity files (`/unity/Build/ReflexLab.{framework.js,data,wasm}.br`, exact paths) | The same Worker, from the assets binding with `encodeBody: "manual"` (M7.5; Static Assets alone compressed them twice) |
 | Preview | Temporary and fully isolated (approved 2026-12-02, D27): the Worker `reflextest-preview`, a separate Render service and a Neon schema-only root branch `preview` (Beta) with a dedicated Postgres role, each with its own secrets; deleted after production passes its smoke tests |
 | Backend | Render Free web service, existing Dockerfile, Frankfurt |
 | Database | Neon Free PostgreSQL 17, Frankfurt, direct endpoint with TLS |
@@ -745,7 +746,7 @@ Recorded as D26 and D27 in [architecture §12](architecture.md#12-decision-log);
 | Deployment automation | GitHub Actions + Wrangler (`wrangler deploy`), after CI passes |
 | Public product and URL | **ReflexTest**, `https://reflextest.canyalcin.work`: a Workers Custom Domain on the existing Cloudflare zone (the domain is registered through Cloudflare Registrar) |
 
-**Preflight results (2026-12-02):** a local production build of the unchanged Unity project produced 8.82 MiB of game files; the largest is 6.55 MiB, under the 25 MiB per-file limit of Workers Static Assets. Brotli is required (the uncompressed `.wasm` is 36.67 MiB), and on a temporary local test server the build only started when served with `Content-Encoding: br`. Delivery of these headers through Cloudflare has not been tested yet (stage 6).
+**Preflight results (2026-12-02):** a local production build of the unchanged Unity project produced 8.82 MiB of game files; the largest is 6.55 MiB, under the 25 MiB per-file limit of Workers Static Assets. Brotli is required (the uncompressed `.wasm` is 36.67 MiB), and on a temporary local test server the build only started when served with `Content-Encoding: br`. On the preview Worker (stage 6), `_headers` alone delivered the files Brotli inside Brotli; the Worker now sends them unchanged (stage 6 below).
 
 ### Stages
 
@@ -791,7 +792,8 @@ Each stage ends with a review gate; nothing is committed, pushed or created at a
    - create a **dedicated Postgres role and password** on the `preview` branch only. New branches take over the source's roles and passwords, so a separate branch does not mean separate credentials; the preview service uses only the dedicated role, never production's credentials, and production's roles and passwords stay unchanged;
    - create the other preview resources: a separate Render Free service with its own `DATABASE_URL`, `JWT_SECRET`, `PROXY_AUTH_SECRET` and `ALLOWED_ORIGINS` (the preview workers.dev origin), and the preview Worker with its own `API_ORIGIN` and `PROXY_AUTH_SECRET`; every secret generated separately from production's;
    - deploy the preview Worker (`--env preview`) on `reflextest-preview.<account-subdomain>.workers.dev`;
-   - acceptance tests: Unity headers and loading (decide between `_headers` and the Worker fallback); the Content Security Policy, also on SPA deep links, and whether those run the Worker; `CF-Connecting-IP`; both cookies; register, play and save, logout, session expiry, history, account isolation; `429`/`503` messages; cold-start behaviour; Argon2 timings and memory on Render; a backup and restore rehearsal on the preview branch;
+   - Unity headers and loading, decided: `_headers` alone failed on the first preview deployment (Workers Static Assets compressed the stored `.br` files a second time; Unity received still-compressed files). The Worker fallback is implemented on `fix/unity-brotli-serving`: `run_worker_first` lists the three exact `.br` paths (no glob, so no other static file runs the Worker), and the Worker sends exactly these three production files from the assets binding with `encodeBody: "manual"`, `Content-Encoding: br`, their `Content-Type`, the cache rule and the security headers; tested with unit tests and in Wrangler's local runtime ([architecture §11](architecture.md#11-deployment-d26-and-d27-accepted-2026-12-02-implementation-in-m7)). To verify after redeploying the preview: the exact release bytes on the wire, and Unity starting after clearing the preview origin's site data;
+   - acceptance tests: the Content Security Policy, also on SPA deep links, and whether those run the Worker; `CF-Connecting-IP`; both cookies; register, play and save, logout, session expiry, history, account isolation; `429`/`503` messages; cold-start behaviour; Argon2 timings and memory on Render; a backup and restore rehearsal on the preview branch;
    - watch the shared quotas while testing: Neon's project CU-hours (shared with the future production branch), Render's workspace instance hours, the account's Workers requests;
    - preview data is disposable: never exported, migrated or copied into production.
 7. **Production setup, launch and smoke tests** (only after stage 6 passes):
@@ -807,7 +809,7 @@ Each stage ends with a review gate; nothing is committed, pushed or created at a
 
 ### Explicitly open (not implemented, not decided)
 
-- Whether Workers Static Assets applies `Content-Encoding: br` and the MIME types from `_headers`: to be tested on the preview Worker (stage 6); otherwise the Worker fallback. Brotli itself is decided.
+- Unity Brotli delivery on Cloudflare's edge: `_headers` alone failed on the preview Worker; the Worker fallback (`encodeBody: "manual"`) is implemented and passes locally, and must be verified on the preview Worker after redeployment (stage 6). Brotli itself is decided.
 - The exact release packaging and pin-file format.
 - Running migrations before the app starts on Render (not in the container command yet).
 - The Argon2 performance and memory measurements on Render.

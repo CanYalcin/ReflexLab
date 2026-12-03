@@ -5,7 +5,7 @@ import { join } from 'node:path'
 
 import { afterEach, describe, expect, it } from 'vitest'
 
-import { STATIC_SECURITY_HEADERS } from '../edge/staticHeaders.ts'
+import { STATIC_SECURITY_HEADERS, UNITY_BROTLI_ASSETS } from '../edge/staticHeaders.ts'
 import { unityBuildFiles } from '../src/game/unityBuild.ts'
 import {
   headersForPath,
@@ -16,6 +16,7 @@ import {
   patternMatches,
   verifyBuildOutput,
   verifyHeadersFile,
+  verifyUnityBrotliAssets,
   verifyWranglerConfig,
 } from './workerConfig.ts'
 
@@ -44,7 +45,7 @@ describe('wrangler.jsonc', () => {
     expect(report.notes.join()).toMatch(/API_ORIGIN is empty/)
   })
 
-  it('serves dist/ as static assets with the SPA fallback; only /api and /api/* run the Worker', () => {
+  it('serves dist/ as static assets with the SPA fallback; only the API and the three Unity .br files run the Worker first', () => {
     const { name, main, assets } = config()
     expect(name).toBe('reflextest')
     expect(main).toBe('edge/worker.ts')
@@ -52,22 +53,38 @@ describe('wrangler.jsonc', () => {
       directory: './dist',
       binding: 'ASSETS',
       not_found_handling: 'single-page-application',
-      run_worker_first: ['/api', '/api/*'],
+      run_worker_first: [
+        '/api',
+        '/api/*',
+        '/unity/Build/ReflexLab.framework.js.br',
+        '/unity/Build/ReflexLab.data.br',
+        '/unity/Build/ReflexLab.wasm.br',
+      ],
     })
   })
 
-  it.each(['/api', '/api/auth/me', '/api/sessions/abc'])('runs the Worker first for %s', (path) => {
+  it.each(['/api', '/api/auth/me', '/api/sessions/abc', ...Object.keys(UNITY_BROTLI_ASSETS)])('runs the Worker first for %s', (path) => {
     expect(config().assets.run_worker_first as string[]).toSatisfy((rules: string[]) =>
       rules.some((rule) => patternMatches(rule, path)),
     )
   })
 
-  it.each(['/', '/play', '/assets/index-abc.js', '/unity/Build/ReflexLab.wasm.br', '/favicon.svg', '/apix'])(
-    'never runs the Worker first for the static path %s',
-    (path) => {
-      expect((config().assets.run_worker_first as string[]).some((rule) => patternMatches(rule, path))).toBe(false)
-    },
-  )
+  it.each([
+    '/',
+    '/play',
+    '/assets/index-abc.js',
+    '/unity/Build/ReflexLab.loader.js',
+    '/unity/Build/ReflexLab.wasm',
+    '/unity/Build/ReflexLab.data',
+    '/unity/Build/ReflexLab.framework.js',
+    '/unity/Build/Other.br',
+    '/unity/Build/nested/ReflexLab.data.br',
+    '/unity/Build/ReflexLab.data.br.map',
+    '/favicon.svg',
+    '/apix',
+  ])('never runs the Worker first for the static path %s', (path) => {
+    expect((config().assets.run_worker_first as string[]).some((rule) => patternMatches(rule, path))).toBe(false)
+  })
 
   it('keeps production off workers.dev and Version URLs (they would use production secrets)', () => {
     expect(config().workers_dev).toBe(false)
@@ -95,6 +112,19 @@ describe('wrangler.jsonc', () => {
     ['run_worker_first: true', (c) => (c.assets.run_worker_first = true), /run_worker_first must be exactly/],
     ['/api/* without /api', (c) => (c.assets.run_worker_first = ['/api/*']), /run_worker_first must be exactly/],
     ['static paths through the Worker', (c) => (c.assets.run_worker_first = ['/api', '/api/*', '/unity/*']), /exactly/],
+    ['all Unity files through the Worker', (c) => (c.assets.run_worker_first = ['/api', '/api/*', '/unity/Build/*']), /exactly/],
+    ['the Unity .br files left to Static Assets', (c) => (c.assets.run_worker_first = ['/api', '/api/*']), /exactly/],
+    ['a glob for the Unity .br files', (c) => (c.assets.run_worker_first = ['/api', '/api/*', '/unity/Build/*.br']), /exactly/],
+    [
+      'only two of the three Unity files',
+      (c) => (c.assets.run_worker_first = ['/api', '/api/*', '/unity/Build/ReflexLab.framework.js.br', '/unity/Build/ReflexLab.data.br']),
+      /exactly/,
+    ],
+    [
+      'an extra static file',
+      (c) => (c.assets.run_worker_first = [...(config().assets.run_worker_first as string[]), '/unity/Build/ReflexLab.loader.js']),
+      /exactly/,
+    ],
     ['no SPA fallback', (c) => delete c.assets.not_found_handling, /single-page-application/],
     ['another assets directory', (c) => (c.assets.directory = './public'), /assets\.directory/],
     ['another custom domain', (c) => (c.routes = [{ pattern: 'reflexlab.canyalcin.work', custom_domain: true }]), /routes may only hold/],
@@ -167,6 +197,22 @@ describe('public/_headers', () => {
     expect(headers.get('content-encoding')).toBe('br')
     expect(headers.get('content-type')).toBe(contentType)
     expect(headers.get('cache-control')).toBe('public, max-age=0, must-revalidate, no-transform')
+  })
+
+  it('matches the Worker table of pre-compressed files (edge/staticHeaders.ts) header for header', () => {
+    for (const [path, contentType] of Object.entries(UNITY_BROTLI_ASSETS)) {
+      expect(headersAt(path).get('content-type')).toBe(contentType)
+      expect(headersAt(path).get('content-encoding')).toBe('br')
+    }
+    expect(verifyUnityBrotliAssets()).toEqual([])
+  })
+
+  it.each<[string, Record<string, string>, RegExp]>([
+    ['a wrong type', { ...UNITY_BROTLI_ASSETS, '/unity/Build/ReflexLab.wasm.br': 'application/octet-stream' }, /must map \/unity\/Build\/ReflexLab\.wasm\.br to application\/wasm/],
+    ['a missing file', Object.fromEntries(Object.entries(UNITY_BROTLI_ASSETS).slice(1)), /must map \/unity\/Build\/ReflexLab\.framework\.js\.br/],
+    ['an extra file', { ...UNITY_BROTLI_ASSETS, '/unity/Build/ReflexLab.loader.js': 'text/javascript' }, /unknown file: \/unity\/Build\/ReflexLab\.loader\.js/],
+  ])('fails the Worker table check on %s', (_, table, message) => {
+    expect(verifyUnityBrotliAssets(table).join('\n')).toMatch(message)
   })
 
   it('serves the uncompressed loader without Content-Encoding, revalidated', () => {

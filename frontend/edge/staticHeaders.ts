@@ -21,3 +21,20 @@ export const STATIC_SECURITY_HEADERS: Readonly<Record<string, string>> = {
   'Content-Security-Policy':
     "default-src 'self'; script-src 'self' 'wasm-unsafe-eval' 'sha256-MzWRn5PC8w557tuV7b6nrwH0kgsGIduZYaUfFi2nHwo='; style-src 'self'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; media-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
 }
+
+// The Unity production files that are already Brotli-compressed (VITE_UNITY_BUILD=production), by
+// URL path, with their Content-Type. Workers Static Assets cannot serve them itself: it treats
+// `Content-Encoding: br` from _headers as an instruction to compress, so the browser received
+// Brotli inside Brotli (found on the preview Worker, M7.5). wrangler.jsonc therefore runs the
+// Worker first for exactly these three paths, and edge/worker.ts returns them with
+// encodeBody: "manual" (the stored bytes, unchanged). deploy/workerConfig.ts checks this table
+// against src/game/unityBuild.ts and the matching public/_headers rules.
+export const UNITY_BROTLI_ASSETS: Readonly<Record<string, string>> = {
+  '/unity/Build/ReflexLab.framework.js.br': 'application/javascript',
+  '/unity/Build/ReflexLab.data.br': 'application/octet-stream',
+  '/unity/Build/ReflexLab.wasm.br': 'application/wasm',
+}
+
+// The names are not content-hashed, so browsers revalidate (ETag). no-transform asks Cloudflare's
+// zone-level compression to leave the body alone; it does not stop the runtime's own encoding.
+export const UNITY_BROTLI_CACHE_CONTROL = 'public, max-age=0, must-revalidate, no-transform'

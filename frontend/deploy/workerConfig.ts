@@ -10,7 +10,7 @@ import { extname, join, relative, resolve } from 'node:path'
 import type { Plugin } from 'vite'
 
 import { parseApiOrigin } from '../edge/apiProxy.ts'
-import { STATIC_SECURITY_HEADERS } from '../edge/staticHeaders.ts'
+import { STATIC_SECURITY_HEADERS, UNITY_BROTLI_ASSETS, UNITY_BROTLI_CACHE_CONTROL } from '../edge/staticHeaders.ts'
 import { unityBuildFiles, UNITY_BUILD_DIR, UNITY_BUILD_ENV, type UnityBuildProfile } from '../src/game/unityBuild.ts'
 
 export const WRANGLER_CONFIG = 'wrangler.jsonc'
@@ -20,6 +20,12 @@ export const PREVIEW_WORKER_NAME = 'reflextest-preview'
 export const PUBLIC_HOSTNAME = 'reflextest.canyalcin.work'
 export const WORKER_ENTRY = 'edge/worker.ts'
 export const API_ROUTES = ['/api', '/api/*']
+/** The three pre-compressed Unity files, by exact path; the Worker sends them with encodeBody: "manual". */
+export const UNITY_BROTLI_ROUTES = (({ framework, data, code }) => [framework, data, code])(unityBuildFiles('production')).map(
+  (file) => `/${UNITY_BUILD_DIR}/${file}`,
+)
+/** assets.run_worker_first, exactly: nothing else may run the Worker before the static files. */
+export const WORKER_FIRST_ROUTES = [...API_ROUTES, ...UNITY_BROTLI_ROUTES]
 
 export type Report = { errors: string[]; notes: string[] }
 
@@ -140,8 +146,11 @@ export function verifyWranglerConfig(text: string, frontendDir: string): Report 
     if (assets.not_found_handling !== 'single-page-application') {
       fail('assets.not_found_handling must be "single-page-application" (React Router)')
     }
-    if (!sameSet(assets.run_worker_first, API_ROUTES)) {
-      fail(`assets.run_worker_first must be exactly ${JSON.stringify(API_ROUTES)}: static files must not run the Worker`)
+    if (!sameSet(assets.run_worker_first, WORKER_FIRST_ROUTES)) {
+      fail(
+        `assets.run_worker_first must be exactly ${JSON.stringify(WORKER_FIRST_ROUTES)}: ` +
+          'the API and the three pre-compressed Unity files by exact path; other static files must not run the Worker',
+      )
     }
   }
 
@@ -253,13 +262,29 @@ export function inlineScriptHashes(html: string): string[] {
   return hashes
 }
 
-/** The Unity production files' headers, as public/_headers must set them. */
+/** The Unity production files' headers, as public/_headers and edge/staticHeaders.ts must set them. */
 export const UNITY_BROTLI_TYPES: Record<string, string> = {
   [unityBuildFiles('production').framework]: 'application/javascript',
   [unityBuildFiles('production').code]: 'application/wasm',
   [unityBuildFiles('production').data]: 'application/octet-stream',
 }
-export const UNITY_BROTLI_CACHE = 'public, max-age=0, must-revalidate, no-transform'
+export const UNITY_BROTLI_CACHE = UNITY_BROTLI_CACHE_CONTROL
+
+/**
+ * The Worker's table of pre-compressed Unity files (edge/staticHeaders.ts) against the production
+ * file names (src/game/unityBuild.ts), which are also the exact run_worker_first routes.
+ */
+export function verifyUnityBrotliAssets(assets: Readonly<Record<string, string>> = UNITY_BROTLI_ASSETS): string[] {
+  const errors: string[] = []
+  const expected = Object.entries(UNITY_BROTLI_TYPES).map(([file, type]) => [`/${UNITY_BUILD_DIR}/${file}`, type])
+  for (const [path, type] of expected) {
+    if (assets[path] !== type) errors.push(`edge/staticHeaders.ts UNITY_BROTLI_ASSETS must map ${path} to ${type}`)
+  }
+  for (const path of Object.keys(assets)) {
+    if (!UNITY_BROTLI_ROUTES.includes(path)) errors.push(`edge/staticHeaders.ts UNITY_BROTLI_ASSETS has an unknown file: ${path}`)
+  }
+  return errors
+}
 
 /** Check the rules of a _headers file (independent of any build output). */
 export function verifyHeadersFile(text: string): string[] {
@@ -281,6 +306,7 @@ export function verifyHeadersFile(text: string): string[] {
   }
   const loader = headersForPath(rules, `/${UNITY_BUILD_DIR}/${unityBuildFiles('production').loader}`)
   if (loader.has('content-encoding')) errors.push('_headers: the Unity loader is not compressed; no Content-Encoding')
+  errors.push(...verifyUnityBrotliAssets())
   return errors
 }
 

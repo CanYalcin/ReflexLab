@@ -1,9 +1,11 @@
 // Cloudflare Worker for ReflexTest, the public product (the codebase is ReflexLab). D27.
 //
 // Workers Static Assets serves dist/ (the Vite build plus the Unity files) directly, without
-// running the Worker. Only /api and /api/* run edge/worker.ts, which proxies them to FastAPI on
-// Render (edge/apiProxy.ts). Checked after every `vite build` by deploy/workerConfig.ts, and by
-// Wrangler itself (`npm run deploy:dry-run`). Nothing is deployed yet.
+// running the Worker. Only two kinds of path run edge/worker.ts first: /api and /api/*, which it
+// proxies to FastAPI on Render (edge/apiProxy.ts), and exactly the three pre-compressed Unity files,
+// which it must send with encodeBody: "manual" (Static Assets would compress them a second time).
+// Every other static file, the Unity loader included, never runs the Worker. Checked after every `vite build` by deploy/workerConfig.ts, and by Wrangler itself
+// (`npm run deploy:dry-run`).
 //
 // Deployments run only from GitHub Actions (M7.4): .github/workflows/ci.yml deploys production
 // after CI on main, .github/workflows/deploy-preview.yml deploys the preview on request; both stay
@@ -30,7 +32,13 @@
     "directory": "./dist",
     "binding": "ASSETS",
     "not_found_handling": "single-page-application",
-    "run_worker_first": ["/api", "/api/*"]
+    "run_worker_first": [
+      "/api",
+      "/api/*",
+      "/unity/Build/ReflexLab.framework.js.br",
+      "/unity/Build/ReflexLab.data.br",
+      "/unity/Build/ReflexLab.wasm.br"
+    ]
   },
 
   // Not inherited by environments: every environment sets its own. Empty on purpose: the deploy
