@@ -13,6 +13,7 @@ import {
   MAX_ASSET_BYTES,
   readPin,
   RELEASE_ASSETS,
+  RELEASE_TAG_PATTERN,
   requirePinned,
   sha256,
   validatePin,
@@ -83,9 +84,11 @@ function builtDist(): string {
 // ---- The pin file ------------------------------------------------------------------------------------
 
 describe('the committed pin file', () => {
-  it('is valid and explicitly unconfigured (no fabricated tag or checksums)', () => {
-    const pin = readPin(new URL('../unity-release.json', import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1'))
-    expect(pin).toEqual({ schemaVersion: 1, status: 'unconfigured', repository: 'CanYalcin/ReflexLab', tag: null, assets: [] })
+  it('is valid and pins exactly the four production files of a release in this repository', () => {
+    const pin = requirePinned(readPin(new URL('../unity-release.json', import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1')))
+    expect(pin.repository).toBe('CanYalcin/ReflexLab')
+    expect(pin.tag).toMatch(RELEASE_TAG_PATTERN)
+    expect(pin.assets.map((asset) => asset.name)).toEqual(RELEASE_ASSETS)
   })
 
   it('stops a deployment while unconfigured, with a clear explanation', () => {

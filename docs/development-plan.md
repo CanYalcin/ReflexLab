@@ -772,7 +772,7 @@ Each stage ends with a review gate; nothing is committed, pushed or created at a
    - ✅ tests: 256 new frontend tests, 552 in total (31 files); the backend is unchanged.
 4. **Unity build distribution and deployment automation** (implemented and tested locally on `m7/deployment-tooling`, awaiting review; nothing deployed):
    - ✅ Wrangler **4.170.0** as an exact dev dependency (approved), the config's `$schema`, real dry runs for the production and preview Workers;
-   - ✅ the release pin `frontend/unity-release.json` (schema version 1; explicitly `unconfigured` until the first release) and the procedure in [unity-release.md](unity-release.md);
+   - ✅ the release pin `frontend/unity-release.json` (schema version 1; pins the public GitHub Release `unity-build-v1`; each later Unity release gets a new tag and updates the pin through the same verified release procedure) and the procedure in [unity-release.md](unity-release.md);
    - ✅ packaging: `npm run unity:package` checks exactly the four files, the 25 MiB limit, sizes and SHA-256, and writes the pin (read-only on the build);
    - ✅ download and assembly: the four pinned assets from the public release, size and SHA-256 verified before anything is copied into `dist/unity/Build/`; then the assembled output is verified;
    - ✅ production deployment as the CI job `deploy-production` (after every CI job on `main`; GitHub Environment `production`; disabled unless `ENABLE_PRODUCTION_DEPLOYMENT` is `true`); CI runs on `main` are no longer cancelled by newer pushes;
@@ -784,7 +784,7 @@ Each stage ends with a review gate; nothing is committed, pushed or created at a
    - in the existing Cloudflare account: confirm the `canyalcin.work` zone; note the account ID and the workers.dev subdomain; **bootstrap the Workers**: create `reflextest` and `reflextest-preview` in the dashboard (or with a temporary Admin credential, revoked right after), because a per-Worker Editor token cannot create a Worker; then create **two distinct** account API tokens, each with **Editor** on one existing Worker only ([architecture §11](architecture.md#11-deployment-d26-and-d27-accepted-2026-12-02-implementation-in-m7)); no long-lived Admin token in GitHub Actions;
    - in GitHub: the repository secret `CLOUDFLARE_ACCOUNT_ID`; the Environments `production` and `preview`, both limited to `main`, each with **its own** `CLOUDFLARE_API_TOKEN` secret (the production token in `production`, the preview token in `preview`; no repository-level token); each Environment's variable `API_ORIGIN` and secret `PROXY_AUTH_SECRET` come with stages 6 and 7;
    - the Neon project in Frankfurt (its default branch becomes production, empty);
-   - the first Unity production build (approval needed), its GitHub Release `unity-build-v1` and the committed pin ([unity-release.md](unity-release.md));
+   - ✅ the first Unity production build (6000.3.11f1), its public GitHub Release `unity-build-v1` (published 2026-12-03, assets verified by size and SHA-256) and the committed pin ([unity-release.md](unity-release.md));
    - no payment method on any provider.
 6. **Temporary preview environment and acceptance** (D27; nothing here touches production):
    - create the Neon **schema-only root branch** `preview` (Beta in Neon's documentation as of 2026-12-02: the source schema without row data, no parent, no shared history; Free allows at most 3 root branches per project, 1 GB storage per project, and compute is shared project-wide). In the Console, turn off "Automatically delete branch after" (pre-selected: 1 day);

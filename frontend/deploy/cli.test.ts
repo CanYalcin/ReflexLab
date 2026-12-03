@@ -63,7 +63,7 @@ describe('package-unity-release.ts', () => {
   })
 })
 
-describe('with the committed, unconfigured pin', () => {
+describe('with the committed pin', () => {
   const fullEnv = {
     ENABLE_DEPLOYMENT: 'true',
     GITHUB_REPOSITORY: 'CanYalcin/ReflexLab',
@@ -75,23 +75,36 @@ describe('with the committed, unconfigured pin', () => {
     CLOUDFLARE_ACCOUNT_ID: '0123456789abcdef0123456789abcdef',
   }
 
-  it('deploy-preflight.ts stops the deployment and says why', () => {
-    const { code, stderr } = run('deploy-preflight.ts', ['--target', 'production'], fullEnv)
-    expect(code).toBe(1)
-    expect(stderr).toContain('the Unity release pin is unconfigured')
+  it('deploy-preflight.ts accepts a complete environment and names the pinned release, without printing a secret', () => {
+    const { tag } = JSON.parse(readFileSync(join(FRONTEND, 'unity-release.json'), 'utf8'))
+    const { code, stdout, stderr } = run('deploy-preflight.ts', ['--target', 'production'], fullEnv)
+    expect(code).toBe(0)
+    expect(stdout).toContain(`Unity release ${tag}`)
+    expect(stdout + stderr).not.toContain(FAKE_SECRET)
   })
+})
+
+// The unconfigured state through the real scripts, with a temporary pin: never the network.
+describe('with an unconfigured pin', () => {
+  function unconfiguredPin(): string {
+    const dir = mkdtempSync(join(tmpdir(), 'reflexlab-cli-pin-'))
+    dirs.push(dir)
+    const path = join(dir, 'unity-release.json')
+    writeFileSync(path, JSON.stringify({ schemaVersion: 1, status: 'unconfigured', repository: 'CanYalcin/ReflexLab', tag: null, assets: [] }))
+    return path
+  }
 
   it('assemble-unity-release.ts refuses before downloading anything', () => {
     const dist = mkdtempSync(join(tmpdir(), 'reflexlab-cli-dist-'))
     dirs.push(dist)
     writeFileSync(join(dist, 'index.html'), '<!doctype html>')
-    const { code, stderr } = run('assemble-unity-release.ts', ['--out', dist])
+    const { code, stderr } = run('assemble-unity-release.ts', ['--pin', unconfiguredPin(), '--out', dist])
     expect(code).toBe(1)
     expect(stderr).toContain('unconfigured: no Unity release is pinned yet')
   })
 
   it('verify-deploy-output.ts refuses', () => {
-    expect(run('verify-deploy-output.ts', ['--out', 'dist']).stderr).toContain('unconfigured')
+    expect(run('verify-deploy-output.ts', ['--pin', unconfiguredPin(), '--out', 'dist']).stderr).toContain('unconfigured')
   })
 })
 
