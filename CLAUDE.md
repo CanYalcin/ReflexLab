@@ -19,7 +19,7 @@ Read before working on a feature:
 | M4 Sessions end to end | ✅ Merged (PR #5 design, PR #6 code) |
 | M5 Statistics and history | ✅ Merged (PR #7 design, PR #8 code) |
 | M6 Visual polish, UX and error handling | ✅ Merged (PR #9 design, PR #10 code) |
-| **M7 Deployment** | **Stages 1–3 merged (PR #11, #12, #13); stage 4 (deployment tooling) implemented on `m7/deployment-tooling`, awaiting review; nothing deployed or created; both deployment workflows disabled** ([plan](docs/development-plan.md#m7-deployment-day-10)) |
+| **M7 Deployment** | **Stages 1–4 merged (PR #11, #12, #13, #14; Unity Product Name PR #15); Unity release `unity-build-v1` published, its pin on `m7/pin-unity-release-v1` awaiting review; nothing deployed and no provider resources created; both deployment workflows disabled** ([plan](docs/development-plan.md#m7-deployment-day-10)) |
 
 ## Essentials (details in the linked docs)
 
@@ -170,7 +170,7 @@ npm run deploy:dry-run:preview   # the same for the preview Worker
 | Suite | Command | Expected (after M7 stage 2) |
 |---|---|---|
 | Backend | `cd backend && uv run ruff check . && uv run ruff format --check . && uv run pytest` | ruff clean, **265 passed** |
-| Frontend | `cd frontend && npm run lint && npm run typecheck && npm test && npm run build` | clean, **652 passed** (35 files); the build ends with `[worker-checks] OK` |
+| Frontend | `cd frontend && npm run lint && npm run typecheck && npm test && npm run build` | clean, **654 passed** (35 files); the build ends with `[worker-checks] OK` |
 | Unity | `unity command test run --mode EditMode ...` (Editor open) | **37 passed** (ReactionTest 32, serializer 5) |
 | WebGL | Development Build of `Assets/_Project/Scenes/Game.unity` | succeeds with 0 warnings |
 | Git | `git diff --cached --check` after staging | clean |
