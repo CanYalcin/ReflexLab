@@ -15,7 +15,7 @@
 | M4 Sessions end to end | 6–7 | ✅ Done (design `320bf68`, merged in PR #5; code `8fd05eb`, merged into `main` in PR #6 as merge commit `5b3fb76`; manual acceptance tests passed) |
 | M5 Statistics and history | 8 | ✅ Done (design `dcc234b`, merged in PR #7; code `4b4caaa`, merged into `main` in PR #8 as merge commit `ff275a3`) |
 | M6 Visual polish, UX and error handling | 9 | ✅ Done (design `e01ffe0`, merged in PR #9; code `f10bc85`, merged into `main` in PR #10 as merge commit `9029770`) |
-| M7 Deployment | 10+ | 📝 Stages 1–3 merged (PR #11, #12, #13); stage 4 (deployment tooling) implemented on `m7/deployment-tooling`, awaiting review; nothing deployed, both deployments disabled ([plan](#m7-deployment-day-10)) |
+| M7 Deployment | 10+ | 📝 Stages 1–4 merged (PR #11, #12, #13, #14); preview deployed, M7.5 acceptance passed (stage 6); stage 7 in progress: production backend Live, database at `0003`, production Worker not deployed yet, production deployment disabled pending launch approval ([plan](#m7-deployment-day-10)) |
 
 Every milestone ends with:
 
@@ -726,7 +726,11 @@ Built in reviewed steps on `m6/polish-and-error-handling`: E1 (tokens, base styl
 
 ## M7: Deployment (Day 10+)
 
-**Status:** stages 1–3 are done (PR #11, PR #12, PR #13; stage 3 moved the Cloudflare part to Workers Static Assets, D27). Stage 4 (deployment tooling) is implemented and tested locally on branch `m7/deployment-tooling`, awaiting review: both deployment workflows exist but stay disabled. Stages 5–8 have not started. Nothing is deployed, and no Worker, service, database, DNS record, release or secret exists yet.
+**Status:** stages 1–3 are done (PR #11, PR #12, PR #13; stage 3 moved the Cloudflare part to Workers Static Assets, D27). Stage 4 (deployment tooling) is done (PR #14). State on 2026-12-03:
+- the Unity release `unity-build-v1` is published and pinned (PR #16), and the Worker serves the pre-compressed Unity files itself (PR #17);
+- the preview (stage 6) is deployed and passed the M7.5 acceptance tests; `ENABLE_PREVIEW_DEPLOYMENT` is `true`;
+- stage 7 is in progress: the production backend is Live on Render and the production database is migrated to `0003`; the production Worker `reflextest` exists but still serves its initial placeholder; the production application is not deployed, the custom domain is not attached, and `ENABLE_PRODUCTION_DEPLOYMENT` stays disabled pending launch approval;
+- stage 8 (preview teardown) waits for the production smoke tests.
 
 **Goal:** the public product **ReflexTest** (the codebase stays ReflexLab) runs at `https://reflextest.canyalcin.work` at no cost, with the same single-origin security model as locally, a production Unity build, an empty production database, and repeatable deployments.
 
@@ -771,7 +775,7 @@ Each stage ends with a review gate; nothing is committed, pushed or created at a
    - ✅ the public product name ReflexTest in the page titles, header, dashboard and metadata (D27);
    - ✅ a local check with the production profile and the preflight Unity build on a stand-in server (not Cloudflare): Unity starts with Brotli and no CSP violation;
    - ✅ tests: 256 new frontend tests, 552 in total (31 files); the backend is unchanged.
-4. **Unity build distribution and deployment automation** (implemented and tested locally on `m7/deployment-tooling`, awaiting review; nothing deployed):
+4. **Unity build distribution and deployment automation** (✅ done, PR #14):
    - ✅ Wrangler **4.170.0** as an exact dev dependency (approved), the config's `$schema`, real dry runs for the production and preview Workers;
    - ✅ the release pin `frontend/unity-release.json` (schema version 1; pins the public GitHub Release `unity-build-v1`; each later Unity release gets a new tag and updates the pin through the same verified release procedure) and the procedure in [unity-release.md](unity-release.md);
    - ✅ packaging: `npm run unity:package` checks exactly the four files, the 25 MiB limit, sizes and SHA-256, and writes the pin (read-only on the build);
@@ -792,12 +796,13 @@ Each stage ends with a review gate; nothing is committed, pushed or created at a
    - create a **dedicated Postgres role and password** on the `preview` branch only. New branches take over the source's roles and passwords, so a separate branch does not mean separate credentials; the preview service uses only the dedicated role, never production's credentials, and production's roles and passwords stay unchanged;
    - create the other preview resources: a separate Render Free service with its own `DATABASE_URL`, `JWT_SECRET`, `PROXY_AUTH_SECRET` and `ALLOWED_ORIGINS` (the preview workers.dev origin), and the preview Worker with its own `API_ORIGIN` and `PROXY_AUTH_SECRET`; every secret generated separately from production's;
    - deploy the preview Worker (`--env preview`) on `reflextest-preview.<account-subdomain>.workers.dev`;
-   - Unity headers and loading, decided: `_headers` alone failed on the first preview deployment (Workers Static Assets compressed the stored `.br` files a second time; Unity received still-compressed files). The Worker fallback is implemented on `fix/unity-brotli-serving`: `run_worker_first` lists the three exact `.br` paths (no glob, so no other static file runs the Worker), and the Worker sends exactly these three production files from the assets binding with `encodeBody: "manual"`, `Content-Encoding: br`, their `Content-Type`, the cache rule and the security headers; tested with unit tests and in Wrangler's local runtime ([architecture §11](architecture.md#11-deployment-d26-and-d27-accepted-2026-12-02-implementation-in-m7)). To verify after redeploying the preview: the exact release bytes on the wire, and Unity starting after clearing the preview origin's site data;
+   - Unity headers and loading, decided: `_headers` alone failed on the first preview deployment (Workers Static Assets compressed the stored `.br` files a second time; Unity received still-compressed files). The Worker fallback is implemented (PR #17): `run_worker_first` lists the three exact `.br` paths (no glob, so no other static file runs the Worker), and the Worker sends exactly these three production files from the assets binding with `encodeBody: "manual"`, `Content-Encoding: br`, their `Content-Type`, the cache rule and the security headers; tested with unit tests and in Wrangler's local runtime ([architecture §11](architecture.md#11-deployment-d26-and-d27-accepted-2026-12-02-implementation-in-m7)). ✅ Confirmed on the preview Worker after redeployment (M7.5): the `.br` files arrive with `Content-Encoding: br` and the right `Content-Type`;
    - acceptance tests: the Content Security Policy, also on SPA deep links, and whether those run the Worker; `CF-Connecting-IP`; both cookies; register, play and save, logout, session expiry, history, account isolation; `429`/`503` messages; cold-start behaviour; Argon2 timings and memory on Render; a backup and restore rehearsal on the preview branch;
    - watch the shared quotas while testing: Neon's project CU-hours (shared with the future production branch), Render's workspace instance hours, the account's Workers requests;
    - preview data is disposable: never exported, migrated or copied into production.
 7. **Production setup, launch and smoke tests** (only after stage 6 passes):
    - the production Render service with its own secrets and `ALLOWED_ORIGINS=https://reflextest.canyalcin.work`, on the Neon default branch;
+   - ✅ production secrets generated separately from the preview's and configured: `JWT_SECRET` and `PROXY_AUTH_SECRET` on the production Render service, and the same `PROXY_AUTH_SECRET` in the GitHub Environment `production` (values never in the repository);
    - the production Worker's `API_ORIGIN` and `PROXY_AUTH_SECRET`; deploy;
    - add the Workers Custom Domain `reflextest.canyalcin.work` to the production Worker in the dashboard (the production token has no zone permission; Cloudflare creates the DNS record and certificate; every existing record stays untouched);
    - initial smoke tests on the domain; privacy notice; baseline backup; final documentation;
@@ -809,12 +814,9 @@ Each stage ends with a review gate; nothing is committed, pushed or created at a
 
 ### Explicitly open (not implemented, not decided)
 
-- Unity Brotli delivery on Cloudflare's edge: `_headers` alone failed on the preview Worker; the Worker fallback (`encodeBody: "manual"`) is implemented and passes locally, and must be verified on the preview Worker after redeployment (stage 6). Brotli itself is decided.
-- The exact release packaging and pin-file format.
 - Running migrations before the app starts on Render (not in the container command yet).
 - The Argon2 performance and memory measurements on Render.
-- Secret generation and storage: production and preview values generated separately (stages 6 and 7).
-- The production Content Security Policy and the Unity headers on Cloudflare itself (written and tested locally in stage 3; verified on the preview Worker, stage 6), whether a client can pre-set `CF-Connecting-IP`, and whether SPA deep links run the Worker.
+- Whether a client-supplied `CF-Connecting-IP` value can reach the Worker, and whether SPA deep-link requests actually run the Worker rather than being served by Static Assets alone (neither tested in M7.5, which confirmed separate rate-limit buckets per public IP, correct deep-link responses, the CSP and the Unity headers on the preview Worker).
 - Backup automation and restore testing.
 - The privacy notice and any applicable legal requirements.
 - Confirming that the `canyalcin.work` zone is active in the existing Cloudflare account.
