@@ -19,7 +19,7 @@ Read before working on a feature:
 | M4 Sessions end to end | ✅ Merged (PR #5 design, PR #6 code) |
 | M5 Statistics and history | ✅ Merged (PR #7 design, PR #8 code) |
 | M6 Visual polish, UX and error handling | ✅ Merged (PR #9 design, PR #10 code) |
-| **M7 Deployment** | **Stages 1–2 merged (PR #11, #12); stage 3 (frontend and Cloudflare Worker preparation, D27) implemented on `m7/frontend-edge-prep`, awaiting review; nothing deployed or created yet** ([plan](docs/development-plan.md#m7-deployment-day-10)) |
+| **M7 Deployment** | **Stages 1–3 merged (PR #11, #12, #13); stage 4 (deployment tooling) implemented on `m7/deployment-tooling`, awaiting review; nothing deployed or created; both deployment workflows disabled** ([plan](docs/development-plan.md#m7-deployment-day-10)) |
 
 ## Essentials (details in the linked docs)
 
@@ -59,7 +59,8 @@ Read before working on a feature:
     - `public/_headers` (security headers, a hash-based CSP, caching, Unity Brotli), mirrored for Worker responses by `edge/staticHeaders.ts`; `wrangler.jsonc`, the headers, the CSP hash, Unity names and output leaks are checked after every `vite build` by `frontend/deploy/workerConfig.ts`;
     - `VITE_UNITY_BUILD` (`development` default, `production` = `.br` names) in `src/game/unityBuild.ts`;
     - cold-start, `429` and `503` messages, a 60 s login check.
-  - Still open: deployment tooling (M7.4, including Wrangler itself), migrations at startup (`alembic upgrade head`, proposed; not in the container command), the preview Worker checks (Unity `Content-Encoding`, CSP, `CF-Connecting-IP`, SPA deep links), Render measurements. Migrations stay backward-compatible only, with a Neon snapshot first.
+  - Deployment tooling done in stage 4 (tested locally, nothing deployed): Wrangler **4.170.0** pinned exactly; the Unity release pin `frontend/unity-release.json` (explicitly `unconfigured` until the first release) and its procedure [docs/unity-release.md](docs/unity-release.md); packaging, verified download and assembly scripts in `frontend/deploy/`; the production job `deploy-production` in `ci.yml` (after all CI jobs on `main`) and the manual `deploy-preview.yml`, each disabled unless the repository variable `ENABLE_PRODUCTION_DEPLOYMENT` / `ENABLE_PREVIEW_DEPLOYMENT` is exactly `true`. `API_ORIGIN` comes from a **variable** and `PROXY_AUTH_SECRET` from a **secret** of the GitHub Environments `production` / `preview`, a **separate** `CLOUDFLARE_API_TOKEN` per GitHub Environment (two distinct tokens, each with Editor on its own existing Worker; the Workers are created first in the dashboard, since Editor cannot create a Worker; never a repository-level or long-lived Admin token), and the account ID from a repository secret; `wrangler.jsonc` keeps `API_ORIGIN` empty. `frontend/package.json` overrides Miniflare's `ws` to 8.23.1 (GHSA-37g9-w4hg-h9qr; local tooling only); drop the override once Miniflare requires `ws` 8.23 or later.
+  - Still open: the first Unity release and pin, the GitHub and Cloudflare deployment settings, migrations at startup (`alembic upgrade head`, proposed; not in the container command), the preview Worker checks (Unity `Content-Encoding`, CSP, `CF-Connecting-IP`, SPA deep links), Render measurements. Migrations stay backward-compatible only, with a Neon snapshot first.
   - Preview (D27, approved 2026-12-02): **temporary and fully isolated**. The Worker `reflextest-preview`, a separate Render Free service and a Neon **schema-only root branch** `preview` (Beta in Neon's docs as of 2026-12-02: source schema, no rows, no parent, no shared history; Free: at most 3 root branches and 1 GB per project, compute shared project-wide), each with its own `API_ORIGIN`, `PROXY_AUTH_SECRET`, `JWT_SECRET` and `DATABASE_URL`. **The preview uses its own dedicated Postgres role and password**, created on the `preview` branch: new branches take over the source's roles and passwords, so never reuse production credentials, and never change production's roles or passwords. In the Neon Console, turn off the pre-selected 1-day branch auto-delete. Never let it read production secrets or the production database; never migrate preview data. Lifecycle: create at the preview stage, run the acceptance tests, set up production and smoke-test it, then delete the preview Worker, service and branch and reset `env.preview.vars.API_ORIGIN` to empty. **Never delete a preview resource before its acceptance tests are done and production has passed its initial smoke tests.** Quotas are shared: Neon's 100 CU-hours and 1 GB per project (a branch has no own quota; exhaustion may suspend production), Render's 750 instance hours per workspace, the account's Workers requests ([architecture §11](docs/architecture.md#11-deployment-d26-and-d27-accepted-2026-12-02-implementation-in-m7)).
   - Production starts with an empty database; local data and Docker volumes are never migrated or touched. Free-tier limits (snapshot of 2026-12-02) and open items: [architecture §11](docs/architecture.md#11-deployment-d26-and-d27-accepted-2026-12-02-implementation-in-m7).
 
@@ -83,13 +84,15 @@ frontend/         React + TypeScript + Vite; src/game/ holds the Unity host, loa
                   src/theme/ the theme store; src/index.css the design tokens and all styles;
                   Unity build is served from public/unity/Build/ (git-ignored);
                   edge/ the Cloudflare Worker, its API proxy and their tests; wrangler.jsonc its
-                  configuration; deploy/ the build checks; public/_headers the static headers
+                  configuration; deploy/ the build checks and deployment scripts; unity-release.json
+                  the Unity release pin; public/_headers the static headers
 ReflexLabUnity/   Unity project: Assets/_Project/{Scripts/Core, Scripts/Runtime, Scripts/Tests/EditMode,
                   Scenes/Game.unity, Plugins/WebGL}; Assets/TextMesh Pro/ (vendor resources)
 infrastructure/   Local Postgres init script
 docs/             Architecture, API contract, development plan; screenshots/ for the README
 README.md                  Portfolio introduction: features, stack, architecture diagram, local setup
-.github/workflows/ci.yml   Backend (ruff, pytest) and frontend (oxlint, tsc, vitest, build) jobs
+.github/workflows/deploy-preview.yml   Manual preview deployment (disabled by default)
+.github/workflows/ci.yml   Backend (ruff, pytest) and frontend (oxlint, tsc, vitest, build) jobs; production deployment (disabled by default)
 docker-compose.yml         Local development services (db, api)
 ```
 
@@ -139,6 +142,9 @@ npm run lint                      # oxlint, warnings fail
 npm run typecheck                 # tsc -b (TypeScript 7)
 npm test                          # vitest run
 npm run build
+npm run unity:package -- ../ReflexLabUnity/Builds/ReflexLab --tag unity-build-vN   # check a production build, print its pin
+npm run deploy:dry-run           # Wrangler dry run, production Worker (needs a dist/ without the Development Build)
+npm run deploy:dry-run:preview   # the same for the preview Worker
 ```
 
 ### Manual play test
@@ -154,6 +160,7 @@ npm run build
 - **Manual API calls** (curl and the like) must send `Origin: http://localhost:5173` on POST requests, or they get 403.
 - Open the app at `http://localhost:5173`. That is the origin the API allows; `127.0.0.1:5173` would fail the Origin check on POSTs.
 - **`VITE_UNITY_BUILD=production npm run build` fails locally on purpose** while `public/unity/Build/` holds only the Development Build: the build check refuses output whose Unity files do not match the selected build. Production files come from the pinned GitHub Release (M7.4); never copy them into `public/unity/Build/`.
+- **Wrangler dry runs locally:** `npm run deploy:dry-run` fails with "Asset too large" while `dist/` holds the copied Development Build (its `.wasm` is about 74 MiB, above the 25 MiB limit). Dry-run against a production-style output instead, for example `npx wrangler deploy --dry-run --env="" --assets <dir>`. Set `WRANGLER_SEND_METRICS=false`. Never run `wrangler deploy` without `--dry-run`, `wrangler secret put` or `wrangler login` locally: deployments run only from GitHub Actions.
 - **Claude Code's internal shell only.** If Vitest reports "failed to find the current suite", the shell inherited a lowercase drive letter (`c:\`) from the VS Code extension host, and Vitest loads itself twice. Run `cd "$(pwd -W)"` first.
   - Real terminals are not affected. Git Bash (login, non-login or interactive) and PowerShell all normalize to `C:\`, even when started in `c:\` (verified 2026-12-01).
 - **Unity MCP drops during domain reloads** (after script changes, asset refreshes or entering Play Mode). Wait with `unity status --until-ready`, then retry. MCP refuses APIs that can open dialogs (e.g. `AssetDatabase.DeleteAsset`); use the CLI's `unity command asset delete --confirm true` instead.
@@ -163,7 +170,7 @@ npm run build
 | Suite | Command | Expected (after M7 stage 2) |
 |---|---|---|
 | Backend | `cd backend && uv run ruff check . && uv run ruff format --check . && uv run pytest` | ruff clean, **265 passed** |
-| Frontend | `cd frontend && npm run lint && npm run typecheck && npm test && npm run build` | clean, **552 passed** (31 files); the build ends with `[worker-checks] OK` |
+| Frontend | `cd frontend && npm run lint && npm run typecheck && npm test && npm run build` | clean, **652 passed** (35 files); the build ends with `[worker-checks] OK` |
 | Unity | `unity command test run --mode EditMode ...` (Editor open) | **37 passed** (ReactionTest 32, serializer 5) |
 | WebGL | Development Build of `Assets/_Project/Scenes/Game.unity` | succeeds with 0 warnings |
 | Git | `git diff --cached --check` after staging | clean |
