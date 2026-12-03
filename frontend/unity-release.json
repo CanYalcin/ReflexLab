@@ -1,7 +1,29 @@
 {
   "schemaVersion": 1,
-  "status": "unconfigured",
+  "status": "pinned",
   "repository": "CanYalcin/ReflexLab",
-  "tag": null,
-  "assets": []
+  "tag": "unity-build-v1",
+  "assets": [
+    {
+      "name": "ReflexLab.loader.js",
+      "size": 26982,
+      "sha256": "0cd2158fa5c2840f22e72b32df95ce7877e4e9aa49124d5e91b7e0a529752fcc"
+    },
+    {
+      "name": "ReflexLab.data.br",
+      "size": 2279238,
+      "sha256": "376404dcecb5c3b9c079d5cbc706f8da16ea2bb6da1779a39cccb8f99356d860"
+    },
+    {
+      "name": "ReflexLab.framework.js.br",
+      "size": 71407,
+      "sha256": "59e72fbff9bf9ae4bcfefcc9f865b0b198147595538599485ca6a502a9e0c627"
+    },
+    {
+      "name": "ReflexLab.wasm.br",
+      "size": 6867785,
+      "sha256": "f30cb2a03776f6fa90d6fa7f98cd3b6085ea0896c02b254ed590070ecd509952"
+    }
+  ],
+  "unityVersion": "6000.3.11f1"
 }
