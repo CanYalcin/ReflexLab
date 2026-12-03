@@ -153,6 +153,10 @@ htmlcov/
 node_modules/
 dist/
 .vite/
+# Wrangler (M7.4): local state, and local Worker secrets (never committed)
+.wrangler/
+.dev.vars
+.dev.vars.*
 coverage/
 *.tsbuildinfo
 

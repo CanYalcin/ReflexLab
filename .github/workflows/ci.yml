@@ -11,9 +11,11 @@ on:
 permissions:
   contents: read
 
+# A newer push cancels an older run on feature branches, but never on main: a run on main may be
+# deploying production (deploy-production below), and a deployment must not be cut off midway.
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
   backend:
@@ -90,3 +92,83 @@ jobs:
 
       - name: Build
         run: npm run build
+
+  # Production deployment of the Cloudflare Worker "reflextest" (D27, M7.4; docs/unity-release.md,
+  # docs/architecture.md section 11). Runs only after every CI job above passed, only for pushes to
+  # main in this repository, and only while the repository variable ENABLE_PRODUCTION_DEPLOYMENT is
+  # exactly "true": absent, empty or anything else skips the job, so merging this file deploys nothing.
+  # Settings come from the GitHub Environment "production" (the variable API_ORIGIN, configuration,
+  # and the secrets PROXY_AUTH_SECRET and CLOUDFLARE_API_TOKEN, a token with Editor on the Worker
+  # "reflextest" only) and from the repository secret CLOUDFLARE_ACCOUNT_ID. API_ORIGIN reaches only the two steps that need it, and no command
+  # prints it (Wrangler shows --var values as "(hidden)"). Nothing here prints a secret.
+  deploy-production:
+    name: Deploy production (Cloudflare Worker)
+    needs: [backend, frontend]
+    if: >-
+      github.event_name == 'push' &&
+      github.ref == 'refs/heads/main' &&
+      github.repository == 'CanYalcin/ReflexLab' &&
+      vars.ENABLE_PRODUCTION_DEPLOYMENT == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment:
+      name: production
+      url: https://reflextest.canyalcin.work
+    permissions:
+      contents: read
+    concurrency:
+      group: deploy-production
+      cancel-in-progress: false
+    defaults:
+      run:
+        working-directory: frontend
+    env:
+      WRANGLER_SEND_METRICS: "false"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install dependencies (from lockfile, including the pinned Wrangler)
+        run: npm ci
+
+      - name: Preflight (enable flag, branch, API origin, secrets present, Unity pin)
+        env:
+          ENABLE_DEPLOYMENT: ${{ vars.ENABLE_PRODUCTION_DEPLOYMENT }}
+          API_ORIGIN: ${{ vars.API_ORIGIN }}
+          PROXY_AUTH_SECRET: ${{ secrets.PROXY_AUTH_SECRET }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: node deploy/deploy-preflight.ts --target production
+
+      - name: Build with the production Unity file names
+        env:
+          VITE_UNITY_BUILD: production
+        run: npm run build
+
+      - name: Download and verify the pinned Unity release
+        run: node deploy/assemble-unity-release.ts --pin unity-release.json --out dist
+
+      - name: Check the assembled output
+        run: node deploy/verify-deploy-output.ts --pin unity-release.json --out dist
+
+      - name: Deploy the production Worker
+        env:
+          ENABLE_DEPLOYMENT: ${{ vars.ENABLE_PRODUCTION_DEPLOYMENT }}
+          API_ORIGIN: ${{ vars.API_ORIGIN }}
+          PROXY_AUTH_SECRET: ${{ secrets.PROXY_AUTH_SECRET }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          node deploy/deploy-preflight.ts --target production --secrets-file "$RUNNER_TEMP/worker-secrets.json"
+          npx wrangler deploy --env="" --var "API_ORIGIN:$API_ORIGIN" --secrets-file "$RUNNER_TEMP/worker-secrets.json"
+
+      - name: Remove the Worker secrets file
+        if: always()
+        run: rm -f "$RUNNER_TEMP/worker-secrets.json"

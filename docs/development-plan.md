@@ -15,7 +15,7 @@
 | M4 Sessions end to end | 6–7 | ✅ Done (design `320bf68`, merged in PR #5; code `8fd05eb`, merged into `main` in PR #6 as merge commit `5b3fb76`; manual acceptance tests passed) |
 | M5 Statistics and history | 8 | ✅ Done (design `dcc234b`, merged in PR #7; code `4b4caaa`, merged into `main` in PR #8 as merge commit `ff275a3`) |
 | M6 Visual polish, UX and error handling | 9 | ✅ Done (design `e01ffe0`, merged in PR #9; code `f10bc85`, merged into `main` in PR #10 as merge commit `9029770`) |
-| M7 Deployment | 10+ | 📝 Stages 1 and 2 merged (PR #11, PR #12); stage 3 (frontend and Cloudflare Worker preparation, D27) implemented on `m7/frontend-edge-prep`, awaiting review; nothing deployed ([plan](#m7-deployment-day-10)) |
+| M7 Deployment | 10+ | 📝 Stages 1–3 merged (PR #11, #12, #13); stage 4 (deployment tooling) implemented on `m7/deployment-tooling`, awaiting review; nothing deployed, both deployments disabled ([plan](#m7-deployment-day-10)) |
 
 Every milestone ends with:
 
@@ -726,7 +726,7 @@ Built in reviewed steps on `m6/polish-and-error-handling`: E1 (tokens, base styl
 
 ## M7: Deployment (Day 10+)
 
-**Status:** stage 1 (architecture and documentation) is done (merged in PR #11). Stage 2 (backend production preparation) is done (`b014f96`, merged in PR #12 as `efaa0e3`). Stage 3 (frontend and Cloudflare edge preparation) is implemented and tested locally on branch `m7/frontend-edge-prep`, awaiting review; during it, D27 moved the Cloudflare part from Pages to Workers Static Assets. Stages 4–7 have not started. Nothing is deployed, and no Worker, service, database, DNS record or secret exists yet.
+**Status:** stages 1–3 are done (PR #11, PR #12, PR #13; stage 3 moved the Cloudflare part to Workers Static Assets, D27). Stage 4 (deployment tooling) is implemented and tested locally on branch `m7/deployment-tooling`, awaiting review: both deployment workflows exist but stay disabled. Stages 5–8 have not started. Nothing is deployed, and no Worker, service, database, DNS record, release or secret exists yet.
 
 **Goal:** the public product **ReflexTest** (the codebase stays ReflexLab) runs at `https://reflextest.canyalcin.work` at no cost, with the same single-origin security model as locally, a production Unity build, an empty production database, and repeatable deployments.
 
@@ -761,7 +761,7 @@ Each stage ends with a review gate; nothing is committed, pushed or created at a
    - ✅ rate limiting for login (10 per 15 minutes) and registration (5 per hour), in memory;
    - ✅ a 10 s connect timeout for Neon; API docs and the OpenAPI schema off by default in production;
    - ✅ tests: 93 new, 265 in total (including the two review fixes: no secret values in configuration errors, and login releases its database connection before Argon2).
-3. **Frontend and Cloudflare edge preparation** (implemented and tested locally on `m7/frontend-edge-prep`, awaiting review; nothing deployed):
+3. **Frontend and Cloudflare edge preparation** (✅ done, PR #13):
    - ✅ the API proxy (`edge/apiProxy.ts`): fixed `https` upstream from `API_ORIGIN`, fail closed without valid bindings, header allowlist, both proxy headers set by the proxy (client IP from `CF-Connecting-IP`), every `Set-Cookie` preserved, manual redirects rewritten to the public origin, `no-store`, generic `502`/`503` without internal details; tested with a mocked upstream;
    - ✅ D27: the Worker entry `edge/worker.ts` (`/api` and `/api/*` to the proxy, other requests to the assets binding with the static security headers) and `wrangler.jsonc` (Workers Static Assets from `dist/`, SPA fallback, `run_worker_first` for `/api` and `/api/*`, production without workers.dev and Version URLs, a separate preview Worker, no secrets); the Pages Function route and `_routes.json` were removed;
    - ✅ `_headers`: Unity `Content-Encoding` and `Content-Type`, cache rules, security headers and a hash-based Content Security Policy, mirrored for Worker responses by `edge/staticHeaders.ts`; a check after every `vite build` (`deploy/workerConfig.ts`) validates `wrangler.jsonc`, the headers, the CSP hash, the Unity file names and leaks in the output;
@@ -770,17 +770,21 @@ Each stage ends with a review gate; nothing is committed, pushed or created at a
    - ✅ the public product name ReflexTest in the page titles, header, dashboard and metadata (D27);
    - ✅ a local check with the production profile and the preflight Unity build on a stand-in server (not Cloudflare): Unity starts with Brotli and no CSP violation;
    - ✅ tests: 256 new frontend tests, 552 in total (31 files); the backend is unchanged.
-4. **Unity build distribution and deployment automation:**
-   - release packaging of the production build and the pin file (tag, SHA-256);
-   - a checksum and per-file size check;
-   - Wrangler as a dev dependency (to be approved) and the config's `$schema`;
-   - a preview deployment path (`wrangler deploy --env preview`, started manually) that stays available after the preview is deleted;
-   - a deploy workflow that runs after CI on `main`: build the frontend with `VITE_UNITY_BUILD=production`, download and verify the pinned Unity build, assemble `dist/`, deploy the Worker (`wrangler deploy`, and `--env preview` for the preview Worker); it refuses an empty `API_ORIGIN`.
+4. **Unity build distribution and deployment automation** (implemented and tested locally on `m7/deployment-tooling`, awaiting review; nothing deployed):
+   - ✅ Wrangler **4.170.0** as an exact dev dependency (approved), the config's `$schema`, real dry runs for the production and preview Workers;
+   - ✅ the release pin `frontend/unity-release.json` (schema version 1; explicitly `unconfigured` until the first release) and the procedure in [unity-release.md](unity-release.md);
+   - ✅ packaging: `npm run unity:package` checks exactly the four files, the 25 MiB limit, sizes and SHA-256, and writes the pin (read-only on the build);
+   - ✅ download and assembly: the four pinned assets from the public release, size and SHA-256 verified before anything is copied into `dist/unity/Build/`; then the assembled output is verified;
+   - ✅ production deployment as the CI job `deploy-production` (after every CI job on `main`; GitHub Environment `production`; disabled unless `ENABLE_PRODUCTION_DEPLOYMENT` is `true`); CI runs on `main` are no longer cancelled by newer pushes;
+   - ✅ the manual preview workflow `deploy-preview.yml` (`workflow_dispatch`, `main` only, GitHub Environment `preview`, `--env preview` only, disabled unless `ENABLE_PREVIEW_DEPLOYMENT` is `true`); it stays available after the preview is deleted;
+   - ✅ a preflight that refuses missing or wrong settings by name: enable flag, branch, event, API origin, secrets present, pinned release;
+   - ✅ tests: 100 new frontend tests (652 in total, 35 files), with fixtures and mocked downloads only.
 5. **Shared provider setup** (by the user, guided; requires approval; only what both environments need):
    - re-check the free-tier terms of Cloudflare Workers, Render, Neon and GitHub;
-   - in the existing Cloudflare account: confirm the `canyalcin.work` zone, a scoped API token as a GitHub secret, the account ID;
+   - in the existing Cloudflare account: confirm the `canyalcin.work` zone; note the account ID and the workers.dev subdomain; **bootstrap the Workers**: create `reflextest` and `reflextest-preview` in the dashboard (or with a temporary Admin credential, revoked right after), because a per-Worker Editor token cannot create a Worker; then create **two distinct** account API tokens, each with **Editor** on one existing Worker only ([architecture §11](architecture.md#11-deployment-d26-and-d27-accepted-2026-12-02-implementation-in-m7)); no long-lived Admin token in GitHub Actions;
+   - in GitHub: the repository secret `CLOUDFLARE_ACCOUNT_ID`; the Environments `production` and `preview`, both limited to `main`, each with **its own** `CLOUDFLARE_API_TOKEN` secret (the production token in `production`, the preview token in `preview`; no repository-level token); each Environment's variable `API_ORIGIN` and secret `PROXY_AUTH_SECRET` come with stages 6 and 7;
    - the Neon project in Frankfurt (its default branch becomes production, empty);
-   - the first GitHub Release of the Unity build;
+   - the first Unity production build (approval needed), its GitHub Release `unity-build-v1` and the committed pin ([unity-release.md](unity-release.md));
    - no payment method on any provider.
 6. **Temporary preview environment and acceptance** (D27; nothing here touches production):
    - create the Neon **schema-only root branch** `preview` (Beta in Neon's documentation as of 2026-12-02: the source schema without row data, no parent, no shared history; Free allows at most 3 root branches per project, 1 GB storage per project, and compute is shared project-wide). In the Console, turn off "Automatically delete branch after" (pre-selected: 1 day);
@@ -793,7 +797,7 @@ Each stage ends with a review gate; nothing is committed, pushed or created at a
 7. **Production setup, launch and smoke tests** (only after stage 6 passes):
    - the production Render service with its own secrets and `ALLOWED_ORIGINS=https://reflextest.canyalcin.work`, on the Neon default branch;
    - the production Worker's `API_ORIGIN` and `PROXY_AUTH_SECRET`; deploy;
-   - add the Workers Custom Domain `reflextest.canyalcin.work` to the production Worker (Cloudflare creates the DNS record and certificate; every existing record stays untouched);
+   - add the Workers Custom Domain `reflextest.canyalcin.work` to the production Worker in the dashboard (the production token has no zone permission; Cloudflare creates the DNS record and certificate; every existing record stays untouched);
    - initial smoke tests on the domain; privacy notice; baseline backup; final documentation;
    - the preview stays up during this cutover (a short overlap is accepted).
 8. **Preview teardown** (only after stage 6 passed **and** production passed its initial smoke tests):

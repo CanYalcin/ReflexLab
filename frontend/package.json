@@ -10,7 +10,12 @@
     "lint": "oxlint --deny-warnings",
     "test": "vitest run",
     "test:watch": "vitest",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "unity:package": "node deploy/package-unity-release.ts",
+    "unity:assemble": "node deploy/assemble-unity-release.ts",
+    "deploy:verify": "node deploy/verify-deploy-output.ts",
+    "deploy:dry-run": "wrangler deploy --dry-run --env=",
+    "deploy:dry-run:preview": "wrangler deploy --dry-run --env preview"
   },
   "dependencies": {
     "react": "^19.3.1",
@@ -29,6 +34,12 @@
     "oxlint": "^1.94.0",
     "typescript": "~7.0.2",
     "vite": "^8.4.0",
-    "vitest": "^5.1.2"
+    "vitest": "^5.1.2",
+    "wrangler": "4.170.0"
+  },
+  "overrides": {
+    "miniflare": {
+      "ws": "8.23.1"
+    }
   }
 }

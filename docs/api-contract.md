@@ -72,8 +72,8 @@ Implemented and unit-tested in M7.3; **not deployed**. The Cloudflare Worker `re
 
 | Binding | Rule | Invalid or missing |
 |---|---|---|
-| `API_ORIGIN` (variable in `wrangler.jsonc`) | Exactly the Render service's `https://` origin, no path, query or credentials (a trailing `/` is allowed). The preview Worker points at the preview backend, never at production | `503`, nothing is forwarded |
-| `PROXY_AUTH_SECRET` (Worker secret, `wrangler secret put`) | The same value as its backend's `PROXY_AUTH_SECRET`; at least 32 visible ASCII characters; different for production and preview | `503`, nothing is forwarded |
+| `API_ORIGIN` (Worker variable; empty in `wrangler.jsonc`, injected by the deploy workflow with `--var` from its GitHub Environment) | Exactly the Render service's `https://` origin, no path, query or credentials (a trailing `/` is allowed). The preview Worker points at the preview backend, never at production | `503`, nothing is forwarded |
+| `PROXY_AUTH_SECRET` (Worker secret, uploaded with each deployment with `--secrets-file` from its GitHub Environment) | The same value as its backend's `PROXY_AUTH_SECRET`; at least 32 visible ASCII characters; different for production and preview | `503`, nothing is forwarded |
 
 **Request** (browser → Worker → API):
 

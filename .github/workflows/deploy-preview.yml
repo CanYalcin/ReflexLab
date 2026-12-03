@@ -1,0 +1,95 @@
+name: Deploy preview
+
+# The temporary, fully isolated preview (D27, M7.4; docs/architecture.md section 11): the Worker
+# "reflextest-preview" in front of the preview Render service and the Neon schema-only root branch.
+# Manual only (workflow_dispatch), only from main, only in this repository, and only while the
+# repository variable ENABLE_PREVIEW_DEPLOYMENT is exactly "true". It uses the GitHub Environment
+# "preview" alone (the variable API_ORIGIN, the secret PROXY_AUTH_SECRET and its own secret
+# CLOUDFLARE_API_TOKEN, a token with Editor on the Worker "reflextest-preview" only, distinct from
+# production's), so it can never read the production Environment's settings, and it deploys only with
+# `--env preview`: it cannot touch the production Worker. API_ORIGIN reaches only the two steps that
+# need it and is never printed.
+# Nothing here prints a secret.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-preview
+  cancel-in-progress: false
+
+jobs:
+  deploy-preview:
+    name: Deploy preview (Cloudflare Worker reflextest-preview)
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      github.repository == 'CanYalcin/ReflexLab' &&
+      vars.ENABLE_PREVIEW_DEPLOYMENT == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment:
+      name: preview
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: frontend
+    env:
+      WRANGLER_SEND_METRICS: "false"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install dependencies (from lockfile, including the pinned Wrangler)
+        run: npm ci
+
+      # A manual run is not gated by the CI workflow, so the frontend checks run here again.
+      - name: Lint, type-check and test
+        run: |
+          npm run lint
+          npm run typecheck
+          npm test
+
+      - name: Preflight (enable flag, branch, preview API origin, secrets present, Unity pin)
+        env:
+          ENABLE_DEPLOYMENT: ${{ vars.ENABLE_PREVIEW_DEPLOYMENT }}
+          API_ORIGIN: ${{ vars.API_ORIGIN }}
+          PROXY_AUTH_SECRET: ${{ secrets.PROXY_AUTH_SECRET }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: node deploy/deploy-preflight.ts --target preview
+
+      - name: Build with the production Unity file names
+        env:
+          VITE_UNITY_BUILD: production
+        run: npm run build
+
+      - name: Download and verify the pinned Unity release
+        run: node deploy/assemble-unity-release.ts --pin unity-release.json --out dist
+
+      - name: Check the assembled output
+        run: node deploy/verify-deploy-output.ts --pin unity-release.json --out dist
+
+      - name: Deploy the preview Worker
+        env:
+          ENABLE_DEPLOYMENT: ${{ vars.ENABLE_PREVIEW_DEPLOYMENT }}
+          API_ORIGIN: ${{ vars.API_ORIGIN }}
+          PROXY_AUTH_SECRET: ${{ secrets.PROXY_AUTH_SECRET }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          node deploy/deploy-preflight.ts --target preview --secrets-file "$RUNNER_TEMP/worker-secrets.json"
+          npx wrangler deploy --env preview --var "API_ORIGIN:$API_ORIGIN" --secrets-file "$RUNNER_TEMP/worker-secrets.json"
+
+      - name: Remove the Worker secrets file
+        if: always()
+        run: rm -f "$RUNNER_TEMP/worker-secrets.json"

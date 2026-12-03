@@ -95,7 +95,7 @@ function checkApiOrigin(vars: unknown, label: string, report: Report): string | 
     return null
   }
   if (value === '') {
-    report.notes.push(`${label}: API_ORIGIN is empty, so /api answers 503; set it before deploying (stage 5)`)
+    report.notes.push(`${label}: API_ORIGIN is empty in the file (fail closed); the deploy workflow injects it from its GitHub Environment`)
     return null
   }
   const origin = parseApiOrigin(value)
