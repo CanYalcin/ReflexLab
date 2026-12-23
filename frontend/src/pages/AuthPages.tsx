@@ -89,6 +89,11 @@ function AuthForm({ mode }: { mode: Mode }) {
           error={errors.password}
           hint={isLogin ? undefined : `${PASSWORD_MIN}–${PASSWORD_MAX} characters.`}
         />
+        {!isLogin && (
+          <p className="field-hint">
+            Your email and saved results are stored with your account. See <Link to="/privacy">Privacy</Link>.
+          </p>
+        )}
         <button type="submit" className="primary" disabled={submitting}>
           {submitting ? 'Please wait…' : isLogin ? 'Log in' : 'Create account'}
         </button>
