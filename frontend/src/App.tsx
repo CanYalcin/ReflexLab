@@ -1,5 +1,5 @@
 import type { MouseEvent } from 'react'
-import { NavLink, Route, Routes } from 'react-router'
+import { Link, NavLink, Route, Routes } from 'react-router'
 
 import { RequireAuth } from './auth/RequireAuth'
 import { AuthNav } from './components/AuthNav'
@@ -9,6 +9,7 @@ import { DashboardPage } from './pages/DashboardPage'
 import { HistoryPage } from './pages/HistoryPage'
 import { NotFoundPage } from './pages/NotFoundPage'
 import { PlayPage } from './pages/PlayPage'
+import { PrivacyPage } from './pages/PrivacyPage'
 import { SessionDetailPage } from './pages/SessionDetailPage'
 import { PageErrorBoundary } from './shell/PageErrorBoundary'
 import { ScrollToTop } from './shell/ScrollToTop'
@@ -61,10 +62,14 @@ export function App() {
                 </RequireAuth>
               }
             />
+            <Route path="/privacy" element={<PrivacyPage />} />
             <Route path="*" element={<NotFoundPage />} />
           </Routes>
         </PageErrorBoundary>
       </main>
+      <footer className="app-footer">
+        <Link to="/privacy">Privacy</Link>
+      </footer>
     </>
   )
 }

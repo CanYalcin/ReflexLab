@@ -15,7 +15,7 @@
 | M4 Sessions end to end | 6–7 | ✅ Done (design `320bf68`, merged in PR #5; code `8fd05eb`, merged into `main` in PR #6 as merge commit `5b3fb76`; manual acceptance tests passed) |
 | M5 Statistics and history | 8 | ✅ Done (design `dcc234b`, merged in PR #7; code `4b4caaa`, merged into `main` in PR #8 as merge commit `ff275a3`) |
 | M6 Visual polish, UX and error handling | 9 | ✅ Done (design `e01ffe0`, merged in PR #9; code `f10bc85`, merged into `main` in PR #10 as merge commit `9029770`) |
-| M7 Deployment | 10+ | 📝 Stages 1–4 merged (PR #11, #12, #13, #14); preview deployed, M7.5 acceptance passed (stage 6); stage 7 in progress: production backend Live, database at `0003`, production Worker not deployed yet, production deployment disabled pending launch approval ([plan](#m7-deployment-day-10)) |
+| M7 Deployment | 10+ | ✅ Live at `https://reflextest.canyalcin.work` since 2026-12-03 (PR #11–#18); open follow-ups are listed in the plan ([plan](#m7-deployment-day-10)) |
 
 Every milestone ends with:
 
@@ -728,9 +728,9 @@ Built in reviewed steps on `m6/polish-and-error-handling`: E1 (tokens, base styl
 
 **Status:** stages 1–3 are done (PR #11, PR #12, PR #13; stage 3 moved the Cloudflare part to Workers Static Assets, D27). Stage 4 (deployment tooling) is done (PR #14). State on 2026-12-03:
 - the Unity release `unity-build-v1` is published and pinned (PR #16), and the Worker serves the pre-compressed Unity files itself (PR #17);
-- the preview (stage 6) is deployed and passed the M7.5 acceptance tests; `ENABLE_PREVIEW_DEPLOYMENT` is `true`;
-- stage 7 is in progress: the production backend is Live on Render and the production database is migrated to `0003`; the production Worker `reflextest` exists but still serves its initial placeholder; the production application is not deployed, the custom domain is not attached, and `ENABLE_PRODUCTION_DEPLOYMENT` stays disabled pending launch approval;
-- stage 8 (preview teardown) waits for the production smoke tests.
+- the preview (stage 6) passed the M7.5 acceptance tests; `ENABLE_PREVIEW_DEPLOYMENT` is `false` again;
+- the production application (stage 7) is live at `https://reflextest.canyalcin.work`, and `ENABLE_PRODUCTION_DEPLOYMENT` is `true`; the privacy notice is at `/privacy`;
+- the preview API (stage 8) no longer answers.
 
 **Goal:** the public product **ReflexTest** (the codebase stays ReflexLab) runs at `https://reflextest.canyalcin.work` at no cost, with the same single-origin security model as locally, a production Unity build, an empty production database, and repeatable deployments.
 
@@ -818,7 +818,7 @@ Each stage ends with a review gate; nothing is committed, pushed or created at a
 - The Argon2 performance and memory measurements on Render.
 - Whether a client-supplied `CF-Connecting-IP` value can reach the Worker, and whether SPA deep-link requests actually run the Worker rather than being served by Static Assets alone (neither tested in M7.5, which confirmed separate rate-limit buckets per public IP, correct deep-link responses, the CSP and the Unity headers on the preview Worker).
 - Backup automation and restore testing.
-- The privacy notice and any applicable legal requirements.
+- Account deletion in the app: today it is done by hand on request, as the privacy notice says.
 - Confirming that the `canyalcin.work` zone is active in the existing Cloudflare account.
 
 **Data and cost rules (D26):** production starts with an empty database; local data is not migrated and the local Docker volume is never touched; no paid resource, payment method or automatic upgrade without approval.

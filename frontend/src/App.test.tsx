@@ -24,6 +24,7 @@ describe('App routing', () => {
     ['/login', 'Log in'],
     ['/register', 'Register'],
     ['/play', 'Play'],
+    ['/privacy', 'Privacy'],
     ['/does-not-exist', 'Page not found'],
   ])('renders %s', (path, heading) => {
     renderAt(path)
@@ -36,6 +37,14 @@ describe('App routing', () => {
 
     expect(screen.getByRole('status')).toHaveTextContent('Checking your login…')
     expect(screen.queryByRole('heading', { level: 1 })).not.toBeInTheDocument()
+  })
+
+  it.each(['/', '/register'])('links to the privacy page from %s', (path) => {
+    renderAt(path)
+
+    for (const link of screen.getAllByRole('link', { name: 'Privacy' })) {
+      expect(link).toHaveAttribute('href', '/privacy')
+    }
   })
 
   it('no longer shows the API health line', () => {

@@ -19,7 +19,7 @@ Read before working on a feature:
 | M4 Sessions end to end | ✅ Merged (PR #5 design, PR #6 code) |
 | M5 Statistics and history | ✅ Merged (PR #7 design, PR #8 code) |
 | M6 Visual polish, UX and error handling | ✅ Merged (PR #9 design, PR #10 code) |
-| **M7 Deployment** | **Stages 1–4 merged (PR #11, #12, #13, #14; Unity Product Name PR #15; Unity pin `unity-build-v1` PR #16; Unity Brotli fix PR #17); preview deployed and passed the M7.5 acceptance tests; production backend Live on Render, production database migrated to `0003`; production Worker `reflextest` still serves its placeholder (application not deployed, custom domain not attached); preview deployment enabled, production deployment disabled pending launch approval** ([plan](docs/development-plan.md#m7-deployment-day-10)) |
+| **M7 Deployment** | ✅ Live at `https://reflextest.canyalcin.work` since 2026-12-03 (PR #11–#18); production deployment enabled, so **every push to `main` that passes CI deploys**; preview deployment disabled ([plan](docs/development-plan.md#m7-deployment-day-10)) |
 
 ## Essentials (details in the linked docs)
 
@@ -49,18 +49,19 @@ Read before working on a feature:
   - An `expired` reason on `anonymous` after a `401` to a request made while logged in, explained on the login page. Never after logout or a startup `401`; network errors and `5xx` never log out.
   - Unity, the bridge, D19, D22, D23 (apart from that reason) and D24 are unchanged. The portfolio README links its screenshots from `docs/screenshots/` ([plan](docs/development-plan.md#m6-visual-polish-ux-and-error-handling-day-9)).
 - **Naming (D27):** the public product is **ReflexTest** (`https://reflextest.canyalcin.work`, Worker `reflextest`). The repository, codebase, Unity project and Product Name, and internal identifiers (storage keys, the `reflexlab` bridge event, `X-ReflexLab-*` headers, the `reflexlab_token` cookie, Unity file names and cache namespace) stay **ReflexLab**. Never rename them globally; only user-facing branding says ReflexTest.
-- **M7 deployment architecture (D26 with D27, accepted; stages 2–4 implemented; preview deployed, production application not deployed yet):**
+- **M7 deployment architecture (D26 with D27, accepted; stages 2–4 implemented; live in production):**
   - One public origin, `https://reflextest.canyalcin.work`: one Cloudflare Worker with Workers Static Assets serves React and the Unity production build, and runs code only for `/api` and `/api/*`, proxying them to FastAPI on Render Free, and for exactly the three pre-compressed Unity files (`/unity/Build/ReflexLab.framework.js.br`, `.data.br`, `.wasm.br`; exact paths, no glob), which it sends unchanged from the assets binding with `encodeBody: "manual"` (Static Assets alone compressed them a second time, found on the preview) (existing Dockerfile, Frankfurt); Neon Free PostgreSQL (Frankfurt, direct endpoint, TLS). The cookie, SameSite, Path, Secure and Origin model stays as it is; no `api.` subdomain, no CORS. D27 replaced D26's Cloudflare Pages part; the domain is a Workers Custom Domain on the existing Cloudflare zone (registered through Cloudflare Registrar).
   - Unity production builds are made locally, published as GitHub Release assets and pinned in the repository (tag, SHA-256); a GitHub Actions workflow verifies them and deploys with Wrangler. Unity binaries are never committed.
   - Backend side done in stage 2 (tested; running on the preview and production Render services): the container listens on `${PORT:-8000}`; `GET /api/health/live` without database access; API docs off in production by default (`API_DOCS_ENABLED`); a 10 s Neon connect timeout; at most 2 Argon2 operations at once (`503` + `Retry-After` when busy); the proxy secret (`PROXY_AUTH_SECRET`, header `X-ReflexLab-Proxy-Secret`, required in production) and rate limiting for login and registration keyed by `X-ReflexLab-Client-IP`, trusted only after the secret check ([architecture §6](docs/architecture.md#6-authentication-and-security)).
-  - Frontend and edge side done in stage 3 (tested; deployed on the preview Worker, the production Worker not deployed yet):
+  - Frontend and edge side done in stage 3 (tested; deployed):
     - the Worker `frontend/edge/worker.ts` with the proxy `frontend/edge/apiProxy.ts`: fixed upstream `API_ORIGIN` (empty in `wrangler.jsonc`; the deployment workflow supplies it with `wrangler deploy --var`), secret `PROXY_AUTH_SECRET` (a Worker secret, never in a file), both proxy headers set by the proxy, every `Set-Cookie` kept, manual redirects, `no-store`, generic errors;
     - `frontend/wrangler.jsonc`: Static Assets from `dist/`, SPA fallback, `run_worker_first` `/api`, `/api/*` and the three exact Unity `.br` paths, production without workers.dev and Version URLs, a separate preview Worker `reflextest-preview` (own variables, secrets and backend);
     - `public/_headers` (security headers, a hash-based CSP, caching, Unity Brotli), mirrored for Worker responses by `edge/staticHeaders.ts`; `wrangler.jsonc`, the headers, the CSP hash, Unity names and output leaks are checked after every `vite build` by `frontend/deploy/workerConfig.ts`;
     - `VITE_UNITY_BUILD` (`development` default, `production` = `.br` names) in `src/game/unityBuild.ts`;
     - cold-start, `429` and `503` messages, a 60 s login check.
-  - Deployment tooling done in stage 4 (tested; used for the preview deployments, the production job not run yet): Wrangler **4.170.0** pinned exactly; the Unity release pin `frontend/unity-release.json` (pins the public GitHub Release `unity-build-v1`, Unity 6000.3.11f1; each later Unity release gets a new tag and updates the pin through the same verified release procedure) and its procedure [docs/unity-release.md](docs/unity-release.md); packaging, verified download and assembly scripts in `frontend/deploy/`; the production job `deploy-production` in `ci.yml` (after all CI jobs on `main`) and the manual `deploy-preview.yml`, each disabled unless the repository variable `ENABLE_PRODUCTION_DEPLOYMENT` / `ENABLE_PREVIEW_DEPLOYMENT` is exactly `true`. `API_ORIGIN` comes from a **variable** and `PROXY_AUTH_SECRET` from a **secret** of the GitHub Environments `production` / `preview`, a **separate** `CLOUDFLARE_API_TOKEN` per GitHub Environment (two distinct tokens, each with Editor on its own existing Worker; the Workers are created first in the dashboard, since Editor cannot create a Worker; never a repository-level or long-lived Admin token), and the account ID from a repository secret; `wrangler.jsonc` keeps `API_ORIGIN` empty. `frontend/package.json` overrides Miniflare's `ws` to 8.23.1 (GHSA-37g9-w4hg-h9qr; local tooling only); drop the override once Miniflare requires `ws` 8.23 or later.
-  - Still open: the first production deployment (`ENABLE_PRODUCTION_DEPLOYMENT` after launch approval, then a push to `main`), the custom domain, the production smoke tests and then the preview teardown; migrations at startup (`alembic upgrade head`, proposed; not in the container command), Render measurements. Migrations stay backward-compatible only, with a Neon snapshot first.
+  - Deployment tooling done in stage 4 (tested; used for the preview and production deployments): Wrangler **4.170.0** pinned exactly; the Unity release pin `frontend/unity-release.json` (pins the public GitHub Release `unity-build-v1`, Unity 6000.3.11f1; each later Unity release gets a new tag and updates the pin through the same verified release procedure) and its procedure [docs/unity-release.md](docs/unity-release.md); packaging, verified download and assembly scripts in `frontend/deploy/`; the production job `deploy-production` in `ci.yml` (after all CI jobs on `main`) and the manual `deploy-preview.yml`, each disabled unless the repository variable `ENABLE_PRODUCTION_DEPLOYMENT` / `ENABLE_PREVIEW_DEPLOYMENT` is exactly `true`. `API_ORIGIN` comes from a **variable** and `PROXY_AUTH_SECRET` from a **secret** of the GitHub Environments `production` / `preview`, a **separate** `CLOUDFLARE_API_TOKEN` per GitHub Environment (two distinct tokens, each with Editor on its own existing Worker; the Workers are created first in the dashboard, since Editor cannot create a Worker; never a repository-level or long-lived Admin token), and the account ID from a repository secret; `wrangler.jsonc` keeps `API_ORIGIN` empty. `frontend/package.json` overrides Miniflare's `ws` to 8.23.1 (GHSA-37g9-w4hg-h9qr; local tooling only); drop the override once Miniflare requires `ws` 8.23 or later.
+  - The privacy notice is `/privacy` (`src/pages/PrivacyPage.tsx`); keep it in step with the data model, cookies and hosts.
+  - Still open: migrations at startup (`alembic upgrade head`, proposed; not in the container command), Render measurements. Migrations stay backward-compatible only, with a Neon snapshot first.
   - Preview (D27, approved 2026-12-02): **temporary and fully isolated**. The Worker `reflextest-preview`, a separate Render Free service and a Neon **schema-only root branch** `preview` (Beta in Neon's docs as of 2026-12-02: source schema, no rows, no parent, no shared history; Free: at most 3 root branches and 1 GB per project, compute shared project-wide), each with its own `API_ORIGIN`, `PROXY_AUTH_SECRET`, `JWT_SECRET` and `DATABASE_URL`. **The preview uses its own dedicated Postgres role and password**, created on the `preview` branch: new branches take over the source's roles and passwords, so never reuse production credentials, and never change production's roles or passwords. In the Neon Console, turn off the pre-selected 1-day branch auto-delete. Never let it read production secrets or the production database; never migrate preview data. Lifecycle: create at the preview stage, run the acceptance tests, set up production and smoke-test it, then delete the preview Worker, service and branch and reset `env.preview.vars.API_ORIGIN` to empty. **Never delete a preview resource before its acceptance tests are done and production has passed its initial smoke tests.** Quotas are shared: Neon's 100 CU-hours and 1 GB per project (a branch has no own quota; exhaustion may suspend production), Render's 750 instance hours per workspace, the account's Workers requests ([architecture §11](docs/architecture.md#11-deployment-d26-and-d27-accepted-2026-12-02-implementation-in-m7)).
   - Production starts with an empty database; local data and Docker volumes are never migrated or touched. Free-tier limits (snapshot of 2026-12-02) and open items: [architecture §11](docs/architecture.md#11-deployment-d26-and-d27-accepted-2026-12-02-implementation-in-m7).
 
@@ -71,7 +72,7 @@ Read before working on a feature:
 | Unity | 6.3 LTS `6000.3.11f1`, Built-in RP, Input System 1.19, uGUI/TextMeshPro 2.0, Test Framework 1.6, WebGL target |
 | Frontend | React 19.3, react-router 8.5, Vite 8.4, TypeScript 7.0 (native compiler), Vitest 5.1, Testing Library, oxlint 1.96; Node 24 |
 | Backend | Python 3.13 (uv 0.11.2), FastAPI 0.165 / Starlette 1.10, Pydantic 2.14, SQLAlchemy 2.1 (sync) + psycopg 3.3, Alembic 1.20, PyJWT 2.15, pwdlib 0.4 (Argon2), pytest 9.2, ruff 0.17 |
-| Data and infra | PostgreSQL 17 (Docker Compose locally), GitHub Actions CI on `ubuntu-latest`; planned deployment (D26, D27, M7): Cloudflare Workers + Static Assets, Render Free, Neon Free |
+| Data and infra | PostgreSQL 17 (Docker Compose locally), GitHub Actions CI on `ubuntu-latest`; deployment (D26, D27, M7): Cloudflare Workers + Static Assets, Render Free, Neon Free |
 
 ## Repository layout
 
@@ -92,7 +93,7 @@ infrastructure/   Local Postgres init script
 docs/             Architecture, API contract, development plan; screenshots/ for the README
 README.md                  Portfolio introduction: features, stack, architecture diagram, local setup
 .github/workflows/deploy-preview.yml   Manual preview deployment (disabled by default)
-.github/workflows/ci.yml   Backend (ruff, pytest) and frontend (oxlint, tsc, vitest, build) jobs; production deployment (disabled by default)
+.github/workflows/ci.yml   Backend (ruff, pytest) and frontend (oxlint, tsc, vitest, build) jobs; production deployment on `main`
 docker-compose.yml         Local development services (db, api)
 ```
 
@@ -167,10 +168,10 @@ npm run deploy:dry-run:preview   # the same for the preview Worker
 
 ## Validation (run all before asking to commit a milestone)
 
-| Suite | Command | Expected (current `main`, after PR #17) |
+| Suite | Command | Expected |
 |---|---|---|
 | Backend | `cd backend && uv run ruff check . && uv run ruff format --check . && uv run pytest` | ruff clean, **265 passed** |
-| Frontend | `cd frontend && npm run lint && npm run typecheck && npm test && npm run build` | clean, **701 passed** (36 files); the build ends with `[worker-checks] OK` |
+| Frontend | `cd frontend && npm run lint && npm run typecheck && npm test && npm run build` | clean, **704 passed** (36 files); the build ends with `[worker-checks] OK` |
 | Unity | `unity command test run --mode EditMode ...` (Editor open) | **37 passed** (ReactionTest 32, serializer 5) |
 | WebGL | Development Build of `Assets/_Project/Scenes/Game.unity` | succeeds with 0 warnings |
 | Git | `git diff --cached --check` after staging | clean |
@@ -180,7 +181,7 @@ CI (`.github/workflows/ci.yml`) runs the backend and frontend suites on every pu
 ## Git workflow
 
 - **One branch per milestone**, created from an up-to-date `main` (`git switch main && git pull --ff-only`), named `m<N>/<short-name>` (e.g. `m3/reaction-game`). Never commit directly to `main`.
-- **Non-milestone documentation work** uses a `docs/<name>` branch (e.g. `docs/project-documentation`), created the same way, and follows the same rules: explicit approval before committing and pushing, and the user reviews and merges the PR manually.
+- **Non-milestone documentation work** uses a `docs/<name>` branch (e.g. `docs/project-documentation`), created the same way, and follows the same rules: explicit approval before committing and pushing, and the user merges the PR.
 - **Commit and push only when the user explicitly approves**, using the commit message the user specifies (conventional commits).
 - Before committing:
   - Stage by explicit paths.
@@ -188,7 +189,7 @@ CI (`.github/workflows/ci.yml`) runs the backend and frontend suites on every pu
   - Confirm no secrets, `.env`, generated files, Unity `Library/`/`Temp/`/`Builds/` or WebGL output are staged.
   - Confirm Unity packages and settings changes are intentional.
 - After pushing, watch GitHub Actions to completion and fix failures within the milestone's scope.
-- **Never open, merge or close pull requests.** The user creates and merges them.
+- **Open the pull request after pushing; never merge or close one.** The user merges. Merging to `main` deploys to production.
 - **Every milestone ends with a review gate:** report, then stop. Never start the next milestone without explicit approval.
 
 ## Working agreement

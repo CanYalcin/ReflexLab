@@ -13,7 +13,7 @@ Changes to either must update this document in the same change.
 
 | Aspect | Rule |
 |---|---|
-| Base path | `/api`, same origin as the frontend. In production (D26, D27) the browser calls `https://reflextest.canyalcin.work/api/...` (ReflexTest is the public product name), and a Cloudflare Worker forwards it to the API ([Worker](#worker-production-proxy-d27); implemented in M7.3, not deployed yet); the API's own Render address is not used by browsers |
+| Base path | `/api`, same origin as the frontend. In production (D26, D27) the browser calls `https://reflextest.canyalcin.work/api/...` (ReflexTest is the public product name), and a Cloudflare Worker forwards it to the API ([Worker](#worker-production-proxy-d27); implemented in M7.3); the API's own Render address is not used by browsers |
 | Format | JSON, `Content-Type: application/json`. Field names are **camelCase** |
 | Timestamps | ISO 8601 UTC, e.g. `"2026-12-01T12:34:56.789Z"` |
 | IDs | UUID strings |
